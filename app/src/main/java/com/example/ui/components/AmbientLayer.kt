@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
@@ -23,6 +24,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.BgThemePreset
 import com.example.ui.theme.RoseBrand
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
@@ -48,7 +50,7 @@ private val SPARKLE_SPECS = listOf(
 )
 
 private const val PARTICLE_CYCLE_MS = 12_000f
-private const val PARTICLE_FRAME_MS = 60L // ~16 FPS smooth slow drift, far cooler than 60-120Hz
+private const val PARTICLE_FRAME_MS = 100L // ~10 FPS gentle drift, cooler on battery & GPU
 
 @Composable
 fun AmbientBackground(
@@ -56,6 +58,7 @@ fun AmbientBackground(
     modifier: Modifier = Modifier,
     showParticles: Boolean = true,
     animateParticles: Boolean = true,
+    isScrollingProvider: () -> Boolean = { false },
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -94,7 +97,10 @@ fun AmbientBackground(
 
         // Layer 2: Same floating hearts & twinkling sparkles, throttled & lifecycle-paused with zero recomposition
         if (showParticles) {
-            AmbientParticlesOverlay(animate = animateParticles)
+            AmbientParticlesOverlay(
+                animate = animateParticles,
+                isScrollingProvider = isScrollingProvider,
+            )
         }
 
         content()
@@ -102,18 +108,24 @@ fun AmbientBackground(
 }
 
 @Composable
-private fun AmbientParticlesOverlay(animate: Boolean) {
+private fun AmbientParticlesOverlay(
+    animate: Boolean,
+    isScrollingProvider: () -> Boolean,
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val phaseState = remember { mutableFloatStateOf(0.18f) }
 
-    LaunchedEffect(animate, lifecycleOwner) {
+    LaunchedEffect(animate, lifecycleOwner, isScrollingProvider) {
         if (!animate) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val step = PARTICLE_FRAME_MS / PARTICLE_CYCLE_MS
-            while (true) {
-                delay(PARTICLE_FRAME_MS)
-                val next = phaseState.floatValue + step
-                phaseState.floatValue = if (next >= 1f) next - 1f else next
+            snapshotFlow { !isScrollingProvider() }.collectLatest { running ->
+                if (!running) return@collectLatest
+                while (true) {
+                    delay(PARTICLE_FRAME_MS)
+                    val next = phaseState.floatValue + step
+                    phaseState.floatValue = if (next >= 1f) next - 1f else next
+                }
             }
         }
     }

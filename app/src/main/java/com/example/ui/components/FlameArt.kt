@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -25,11 +26,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.data.model.FlameTier
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private const val FLAME_FRAME_MS = 50L // ~20 FPS smooth flicker without 120Hz GPU heat
+private const val FLAME_FRAME_MS = 80L // ~12.5 FPS warm flicker, cooler on GPU & battery
 private const val FLICKER_CYCLE_MS = 1800f
 private const val ORBIT_CYCLE_MS = 4600f
 
@@ -40,20 +42,24 @@ fun FlameArt(
     isDying: Boolean = false,
     size: Dp = 56.dp,
     animate: Boolean = true,
+    isScrollingProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
 ) {
     val shouldAnimate = animate && (isLit || isDying)
     val lifecycleOwner = LocalLifecycleOwner.current
     val clockState = remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(shouldAnimate, lifecycleOwner) {
+    LaunchedEffect(shouldAnimate, lifecycleOwner, isScrollingProvider) {
         if (!shouldAnimate) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val stepSec = FLAME_FRAME_MS / 1000f
-            while (true) {
-                delay(FLAME_FRAME_MS)
-                val next = clockState.floatValue + stepSec
-                clockState.floatValue = if (next >= 82.8f) next - 82.8f else next
+            snapshotFlow { !isScrollingProvider() }.collectLatest { running ->
+                if (!running) return@collectLatest
+                while (true) {
+                    delay(FLAME_FRAME_MS)
+                    val next = clockState.floatValue + stepSec
+                    clockState.floatValue = if (next >= 82.8f) next - 82.8f else next
+                }
             }
         }
     }

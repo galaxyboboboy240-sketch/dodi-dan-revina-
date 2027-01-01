@@ -17,12 +17,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Quiz
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Quiz
+import com.example.ui.icons.outlined.AutoAwesome
+import com.example.ui.icons.outlined.PhotoCamera
+import com.example.ui.icons.outlined.PhotoLibrary
+import com.example.ui.icons.outlined.Quiz
+import com.example.ui.icons.rounded.AutoAwesome
+import com.example.ui.icons.rounded.PhotoCamera
+import com.example.ui.icons.rounded.PhotoLibrary
+import com.example.ui.icons.rounded.Quiz
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -31,6 +38,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -49,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -59,6 +68,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.local.LocalPrefsState
 import com.example.data.local.PinPreferences
 import com.example.data.local.StreakReminderManager
+import com.example.data.model.BucketItem
 import com.example.data.model.Memory
 import com.example.data.remote.AlbumRepository
 import com.example.data.remote.attemptAutoSignIn
@@ -75,16 +85,21 @@ import com.example.ui.dialogs.SlideshowDialog
 import com.example.ui.dialogs.SpecialDatesDialog
 import com.example.ui.dialogs.ThemePickerDialog
 import com.example.ui.dialogs.UploadMemoryDialog
+import com.example.ui.dialogs.WidgetComposerDialog
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BucketListScreen
+import com.example.ui.screens.DailyChallengeScreen
 import com.example.ui.screens.GalleryScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.QuizScreen
+import com.example.widget.OurMemoriesWidgetProvider
 import com.example.ui.theme.BgThemePreset
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.Ivory
 import com.example.ui.theme.OurMemoriesTheme
 import com.example.ui.theme.PaperLine
+import com.example.ui.theme.RoseBorder
 import com.example.ui.theme.RoseBrand
 import com.example.ui.theme.RoseDeep
 import com.example.ui.theme.RoseSoft
@@ -98,10 +113,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class AppTab { GALLERY, QUIZ }
+private enum class AppTab { GALLERY, DAILY_MISSION, BUCKET_LIST, QUIZ }
 
 class MainActivity : FragmentActivity() {
     private val openUploadFromNotification = mutableStateOf(false)
+    private val openWidgetFromShortcut = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -109,12 +125,14 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        consumeUploadIntent(intent)
+        consumeLaunchIntents(intent)
         setContent {
             OurMemoriesTheme {
                 OurMemoriesRoot(
                     pendingOpenUpload = openUploadFromNotification.value,
                     onConsumePendingUpload = { openUploadFromNotification.value = false },
+                    pendingOpenWidget = openWidgetFromShortcut.value,
+                    onConsumePendingWidget = { openWidgetFromShortcut.value = false },
                 )
             }
         }
@@ -123,13 +141,17 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeUploadIntent(intent)
+        consumeLaunchIntents(intent)
     }
 
-    private fun consumeUploadIntent(intent: Intent?) {
+    private fun consumeLaunchIntents(intent: Intent?) {
         if (intent?.getBooleanExtra(StreakReminderManager.EXTRA_OPEN_UPLOAD, false) == true) {
             openUploadFromNotification.value = true
             intent.removeExtra(StreakReminderManager.EXTRA_OPEN_UPLOAD)
+        }
+        if (intent?.getBooleanExtra(OurMemoriesWidgetProvider.EXTRA_OPEN_WIDGET_COMPOSER, false) == true) {
+            openWidgetFromShortcut.value = true
+            intent.removeExtra(OurMemoriesWidgetProvider.EXTRA_OPEN_WIDGET_COMPOSER)
         }
     }
 }
@@ -138,6 +160,8 @@ class MainActivity : FragmentActivity() {
 private fun OurMemoriesRoot(
     pendingOpenUpload: Boolean,
     onConsumePendingUpload: () -> Unit,
+    pendingOpenWidget: Boolean,
+    onConsumePendingWidget: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -218,6 +242,8 @@ private fun OurMemoriesRoot(
                     isOnline = isOnline,
                     pendingOpenUpload = pendingOpenUpload,
                     onConsumePendingUpload = onConsumePendingUpload,
+                    pendingOpenWidget = pendingOpenWidget,
+                    onConsumePendingWidget = onConsumePendingWidget,
                     onLockGallery = { isPinUnlocked = false },
                     onSignOut = {
                         signOutGoogle(credentialManager, scope) {
@@ -249,6 +275,8 @@ private fun AuthenticatedApp(
     isOnline: Boolean,
     pendingOpenUpload: Boolean,
     onConsumePendingUpload: () -> Unit,
+    pendingOpenWidget: Boolean,
+    onConsumePendingWidget: () -> Unit,
     onLockGallery: () -> Unit,
     onSignOut: () -> Unit,
     onResetPinAndSignOut: () -> Unit,
@@ -270,11 +298,11 @@ private fun AuthenticatedApp(
     )
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
-    val savedBooksState by viewModel.savedBooksState.collectAsStateWithLifecycle()
     val albumState by viewModel.albumState.collectAsStateWithLifecycle()
     val memoriesState by viewModel.memoriesState.collectAsStateWithLifecycle()
     val specialDatesState by viewModel.specialDatesState.collectAsStateWithLifecycle()
-    val quizScoresState by viewModel.quizScoresState.collectAsStateWithLifecycle()
+    val widgetNoteState by viewModel.widgetNoteState.collectAsStateWithLifecycle()
+    val todayChallengeState by viewModel.todayChallengeState.collectAsStateWithLifecycle()
     val streakState by viewModel.streakState.collectAsStateWithLifecycle()
     val filterState by viewModel.filterState.collectAsStateWithLifecycle()
     val showOnboardingOverride by viewModel.showOnboardingOverride.collectAsStateWithLifecycle()
@@ -296,16 +324,18 @@ private fun AuthenticatedApp(
     var showChangePinDialog by remember { mutableStateOf(false) }
     var showSpecialDatesDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
+    var showWidgetComposerDialog by remember { mutableStateOf(false) }
     var activeLightboxMemoryId by remember { mutableStateOf<String?>(null) }
     var showSlideshow by remember { mutableStateOf(false) }
     var slideshowStartMemoryId by remember { mutableStateOf<String?>(null) }
+    var pendingBucketItemForUpload by remember { mutableStateOf<BucketItem?>(null) }
 
-    val savedBooks = (savedBooksState as? UiState.Success)?.data.orEmpty()
     val profile = (profileState as? UiState.Success)?.data
     val album = (albumState as? UiState.Success)?.data
     val memories = (memoriesState as? UiState.Success)?.data.orEmpty()
     val specialDates = (specialDatesState as? UiState.Success)?.data.orEmpty()
-    val quizScores = (quizScoresState as? UiState.Success)?.data.orEmpty()
+    val widgetNote = (widgetNoteState as? UiState.Success)?.data
+    val todayChallenge = (todayChallengeState as? UiState.Success)?.data
     val streak = (streakState as? UiState.Success)?.data
 
     // Restore cloud-synced background theme once per authenticated session
@@ -349,6 +379,29 @@ private fun AuthenticatedApp(
         }
     }
 
+    // Jump straight into Widget Composer when tapped from the Home Screen widget
+    LaunchedEffect(pendingOpenWidget, album?.id, showOnboardingOverride) {
+        if (pendingOpenWidget && album != null && !showOnboardingOverride) {
+            showWidgetComposerDialog = true
+            onConsumePendingWidget()
+        }
+    }
+
+    // Sync lightweight Home Screen widget cache on album / memory / streak / note changes
+    LaunchedEffect(album?.id, album?.title, album?.anniversaryDate, memories.size, streak?.count, streak?.lastCompletedDate, widgetNote?.updatedAt, widgetNote?.mode, widgetNote?.message) {
+        val activeAlbum = album ?: return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            OurMemoriesWidgetProvider.syncAndUpdateFromApp(
+                context = context,
+                album = activeAlbum,
+                memories = memories,
+                streak = streak,
+                widgetNote = widgetNote,
+                currentUserId = currentUserId,
+            )
+        }
+    }
+
     val isLoadingInitial = profileState is UiState.Loading ||
         (!profile?.albumId.isNullOrBlank() && albumState is UiState.Loading)
 
@@ -360,6 +413,8 @@ private fun AuthenticatedApp(
                 }
             }
             album == null || showOnboardingOverride -> {
+                val savedBooksState by viewModel.savedBooksState.collectAsStateWithLifecycle()
+                val savedBooks = (savedBooksState as? UiState.Success)?.data.orEmpty()
                 OnboardingScreen(
                     bgTheme = bgTheme,
                     userEmail = userEmail,
@@ -387,6 +442,9 @@ private fun AuthenticatedApp(
                 }
                 val onThisDayMemories = remember(memories) {
                     viewModel.computeOnThisDayMemories(memories)
+                }
+                val hasSubmittedTodayMission = remember(todayChallenge, isOwner) {
+                    if (isOwner) todayChallenge?.hasOwnerPhoto == true else todayChallenge?.hasPartnerPhoto == true
                 }
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -434,8 +492,8 @@ private fun AuthenticatedApp(
                                     onOpenChangePin = { showChangePinDialog = true },
                                     onOpenSpecialDates = { showSpecialDatesDialog = true },
                                     onOpenReminderSettings = { showReminderDialog = true },
+                                    onOpenWidgetComposer = { showWidgetComposerDialog = true },
                                     onLockGallery = onLockGallery,
-                                    onOpenAlbumSwitcher = { viewModel.openOnboardingSwitcher(true) },
                                     onStartSlideshow = {
                                         slideshowStartMemoryId = null
                                         showSlideshow = true
@@ -448,139 +506,345 @@ private fun AuthenticatedApp(
                                     applyBottomInset = applyBottomInset,
                                 )
 
-                                AppTab.QUIZ -> QuizScreen(
-                                    album = album,
-                                    memories = memories,
-                                    quizScores = quizScores,
-                                    currentUserId = currentUserId,
-                                    currentUserNickname = currentUserNickname,
-                                    bgTheme = bgTheme,
-                                    applyBottomInset = applyBottomInset,
-                                    onSaveResult = { roundScore, roundBestStreak, onComplete ->
-                                        viewModel.saveQuizResult(
-                                            albumId = album.id,
-                                            displayName = currentUserNickname,
-                                            roundScore = roundScore,
-                                            roundBestStreak = roundBestStreak,
-                                            onComplete = onComplete,
-                                        )
-                                    },
-                                    onGoToGallery = { activeTab = AppTab.GALLERY },
-                                )
+                                AppTab.DAILY_MISSION -> {
+                                    val dailyChallengesState by viewModel.dailyChallengesState.collectAsStateWithLifecycle()
+                                    val dailyChallenges = (dailyChallengesState as? UiState.Success)?.data.orEmpty()
+                                    DailyChallengeScreen(
+                                        album = album,
+                                        entries = dailyChallenges,
+                                        currentUserId = currentUserId,
+                                        bgTheme = bgTheme,
+                                        animationsEnabled = activeTab == AppTab.DAILY_MISSION,
+                                        applyBottomInset = applyBottomInset,
+                                        onSubmitPhoto = { dateKey, prompt, photoDataUrl, caption, onDone ->
+                                            viewModel.submitDailyChallengePhoto(
+                                                album = album,
+                                                dateKey = dateKey,
+                                                prompt = prompt,
+                                                photoDataUrl = photoDataUrl,
+                                                caption = caption,
+                                                onComplete = onDone,
+                                            )
+                                        },
+                                    )
+                                }
+
+                                AppTab.BUCKET_LIST -> {
+                                    val bucketListState by viewModel.bucketListState.collectAsStateWithLifecycle()
+                                    val bucketItems = (bucketListState as? UiState.Success)?.data.orEmpty()
+                                    BucketListScreen(
+                                        album = album,
+                                        items = bucketItems,
+                                        memories = memories,
+                                        bgTheme = bgTheme,
+                                        animationsEnabled = activeTab == AppTab.BUCKET_LIST,
+                                        applyBottomInset = applyBottomInset,
+                                        onAddItem = { title, note, category, emoji, onComplete ->
+                                            viewModel.addBucketItem(album.id, title, note, category, emoji, onComplete)
+                                        },
+                                        onUpdateItem = { itemId, title, note, category, emoji, onComplete ->
+                                            viewModel.updateBucketItem(album.id, itemId, title, note, category, emoji, onComplete)
+                                        },
+                                        onToggleCompleted = { item ->
+                                            viewModel.toggleBucketItemCompleted(album.id, item)
+                                        },
+                                        onDeleteItem = { itemId ->
+                                            viewModel.deleteBucketItem(album.id, itemId)
+                                        },
+                                        onTurnIntoMemory = { item ->
+                                            pendingBucketItemForUpload = item
+                                            showUploadDialog = true
+                                        },
+                                        onOpenLinkedMemory = { mem ->
+                                            activeLightboxMemoryId = mem.id
+                                        },
+                                    )
+                                }
+
+                                AppTab.QUIZ -> {
+                                    val quizScoresState by viewModel.quizScoresState.collectAsStateWithLifecycle()
+                                    val quizScores = (quizScoresState as? UiState.Success)?.data.orEmpty()
+                                    QuizScreen(
+                                        album = album,
+                                        memories = memories,
+                                        quizScores = quizScores,
+                                        currentUserId = currentUserId,
+                                        currentUserNickname = currentUserNickname,
+                                        bgTheme = bgTheme,
+                                        applyBottomInset = applyBottomInset,
+                                        onSaveResult = { roundScore, roundBestStreak, onComplete ->
+                                            viewModel.saveQuizResult(
+                                                albumId = album.id,
+                                                displayName = currentUserNickname,
+                                                roundScore = roundScore,
+                                                roundBestStreak = roundBestStreak,
+                                                onComplete = onComplete,
+                                            )
+                                        },
+                                        onGoToGallery = { activeTab = AppTab.GALLERY },
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (useRail) {
                         Row(modifier = Modifier.fillMaxSize()) {
-                            NavigationRail(
-                                containerColor = Ivory.copy(alpha = 0.96f),
-                                modifier = Modifier
-                                    .statusBarsPadding()
-                                    .navigationBarsPadding(),
+                            Surface(
+                                color = Ivory,
+                                shadowElevation = 0.dp,
                             ) {
-                                NavigationRailItem(
-                                    selected = activeTab == AppTab.GALLERY,
-                                    onClick = { activeTab = AppTab.GALLERY },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (activeTab == AppTab.GALLERY) Icons.Rounded.PhotoLibrary else Icons.Outlined.PhotoLibrary,
-                                            contentDescription = "Galeri",
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Galeri",
-                                            fontWeight = if (activeTab == AppTab.GALLERY) FontWeight.Bold else FontWeight.Medium,
-                                        )
-                                    },
-                                    colors = railItemColors,
-                                    modifier = Modifier.testTag("tab_gallery"),
-                                )
-                                NavigationRailItem(
-                                    selected = activeTab == AppTab.QUIZ,
-                                    onClick = { activeTab = AppTab.QUIZ },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (activeTab == AppTab.QUIZ) Icons.Rounded.Quiz else Icons.Outlined.Quiz,
-                                            contentDescription = "Kuis Tebak Kenangan",
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Kuis",
-                                            fontWeight = if (activeTab == AppTab.QUIZ) FontWeight.Bold else FontWeight.Medium,
-                                        )
-                                    },
-                                    colors = railItemColors,
-                                    modifier = Modifier.testTag("tab_quiz"),
-                                )
+                                NavigationRail(
+                                    containerColor = Ivory,
+                                    modifier = Modifier
+                                        .statusBarsPadding()
+                                        .navigationBarsPadding(),
+                                ) {
+                                    NavigationRailItem(
+                                        selected = activeTab == AppTab.GALLERY,
+                                        onClick = { activeTab = AppTab.GALLERY },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (activeTab == AppTab.GALLERY) Icons.Rounded.PhotoLibrary else Icons.Outlined.PhotoLibrary,
+                                                contentDescription = "Galeri",
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Galeri",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (activeTab == AppTab.GALLERY) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        colors = railItemColors,
+                                        modifier = Modifier.testTag("tab_gallery"),
+                                    )
+                                    NavigationRailItem(
+                                        selected = activeTab == AppTab.DAILY_MISSION,
+                                        onClick = { activeTab = AppTab.DAILY_MISSION },
+                                        icon = {
+                                            BadgedBox(
+                                                badge = {
+                                                    if (!hasSubmittedTodayMission) {
+                                                        Badge(containerColor = RoseBrand)
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (activeTab == AppTab.DAILY_MISSION) Icons.Rounded.PhotoCamera else Icons.Outlined.PhotoCamera,
+                                                    contentDescription = "Misi Foto Harian",
+                                                )
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Misi",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (activeTab == AppTab.DAILY_MISSION) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        colors = railItemColors,
+                                        modifier = Modifier.testTag("tab_daily_mission"),
+                                    )
+                                    NavigationRailItem(
+                                        selected = activeTab == AppTab.BUCKET_LIST,
+                                        onClick = { activeTab = AppTab.BUCKET_LIST },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (activeTab == AppTab.BUCKET_LIST) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                                contentDescription = "Daftar Impian Berdua",
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Impian",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (activeTab == AppTab.BUCKET_LIST) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        colors = railItemColors,
+                                        modifier = Modifier.testTag("tab_bucket_list"),
+                                    )
+                                    NavigationRailItem(
+                                        selected = activeTab == AppTab.QUIZ,
+                                        onClick = { activeTab = AppTab.QUIZ },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (activeTab == AppTab.QUIZ) Icons.Rounded.Quiz else Icons.Outlined.Quiz,
+                                                contentDescription = "Tebak Foto Kenangan",
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Tebak",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (activeTab == AppTab.QUIZ) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        colors = railItemColors,
+                                        modifier = Modifier.testTag("tab_quiz"),
+                                    )
+                                }
                             }
-                            VerticalDivider(color = PaperLine)
+                            VerticalDivider(color = RoseBorder.copy(alpha = 0.6f))
                             tabContent(Modifier.weight(1f).fillMaxSize(), true)
                         }
                     } else {
                         Column(modifier = Modifier.fillMaxSize()) {
                             tabContent(Modifier.weight(1f).fillMaxSize(), false)
-                            HorizontalDivider(color = PaperLine)
-                            NavigationBar(
-                                containerColor = Ivory.copy(alpha = 0.97f),
-                                tonalElevation = 0.dp,
+                            Surface(
+                                color = Ivory,
+                                shadowElevation = 0.dp,
                             ) {
-                                NavigationBarItem(
-                                    selected = activeTab == AppTab.GALLERY,
-                                    onClick = { activeTab = AppTab.GALLERY },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (activeTab == AppTab.GALLERY) Icons.Rounded.PhotoLibrary else Icons.Outlined.PhotoLibrary,
-                                            contentDescription = "Galeri",
+                                Column {
+                                    HorizontalDivider(color = RoseBorder.copy(alpha = 0.65f))
+                                    NavigationBar(
+                                        containerColor = Ivory,
+                                        tonalElevation = 0.dp,
+                                    ) {
+                                        NavigationBarItem(
+                                            selected = activeTab == AppTab.GALLERY,
+                                            onClick = { activeTab = AppTab.GALLERY },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (activeTab == AppTab.GALLERY) Icons.Rounded.PhotoLibrary else Icons.Outlined.PhotoLibrary,
+                                                    contentDescription = "Galeri",
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "Galeri",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (activeTab == AppTab.GALLERY) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            colors = navItemColors,
+                                            modifier = Modifier.testTag("tab_gallery"),
                                         )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Galeri",
-                                            fontWeight = if (activeTab == AppTab.GALLERY) FontWeight.Bold else FontWeight.Medium,
+                                        NavigationBarItem(
+                                            selected = activeTab == AppTab.DAILY_MISSION,
+                                            onClick = { activeTab = AppTab.DAILY_MISSION },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                BadgedBox(
+                                                    badge = {
+                                                        if (!hasSubmittedTodayMission) {
+                                                            Badge(containerColor = RoseBrand)
+                                                        }
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (activeTab == AppTab.DAILY_MISSION) Icons.Rounded.PhotoCamera else Icons.Outlined.PhotoCamera,
+                                                        contentDescription = "Misi Foto Harian",
+                                                    )
+                                                }
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "Misi",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (activeTab == AppTab.DAILY_MISSION) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            colors = navItemColors,
+                                            modifier = Modifier.testTag("tab_daily_mission"),
                                         )
-                                    },
-                                    colors = navItemColors,
-                                    modifier = Modifier.testTag("tab_gallery"),
-                                )
-                                NavigationBarItem(
-                                    selected = activeTab == AppTab.QUIZ,
-                                    onClick = { activeTab = AppTab.QUIZ },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (activeTab == AppTab.QUIZ) Icons.Rounded.Quiz else Icons.Outlined.Quiz,
-                                            contentDescription = "Kuis Tebak Kenangan",
+                                        NavigationBarItem(
+                                            selected = activeTab == AppTab.BUCKET_LIST,
+                                            onClick = { activeTab = AppTab.BUCKET_LIST },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (activeTab == AppTab.BUCKET_LIST) Icons.Rounded.AutoAwesome else Icons.Outlined.AutoAwesome,
+                                                    contentDescription = "Daftar Impian Berdua",
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "Impian",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (activeTab == AppTab.BUCKET_LIST) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            colors = navItemColors,
+                                            modifier = Modifier.testTag("tab_bucket_list"),
                                         )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = "Kuis",
-                                            fontWeight = if (activeTab == AppTab.QUIZ) FontWeight.Bold else FontWeight.Medium,
+                                        NavigationBarItem(
+                                            selected = activeTab == AppTab.QUIZ,
+                                            onClick = { activeTab = AppTab.QUIZ },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (activeTab == AppTab.QUIZ) Icons.Rounded.Quiz else Icons.Outlined.Quiz,
+                                                    contentDescription = "Tebak Foto Kenangan",
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "Tebak",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (activeTab == AppTab.QUIZ) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            colors = navItemColors,
+                                            modifier = Modifier.testTag("tab_quiz"),
                                         )
-                                    },
-                                    colors = navItemColors,
-                                    modifier = Modifier.testTag("tab_quiz"),
-                                )
+                                    }
+                                }
                             }
                         }
                     }
                 }
 
                 if (showUploadDialog) {
+                    val bucketSource = pendingBucketItemForUpload
                     UploadMemoryDialog(
                         album = album,
                         availableYears = availableYears,
                         isOwner = isOwner,
-                        onDismiss = { showUploadDialog = false },
+                        prefillTitle = bucketSource?.title.orEmpty(),
+                        prefillCaption = bucketSource?.note.orEmpty(),
+                        sourceBucketLabel = bucketSource?.title.orEmpty(),
+                        onDismiss = {
+                            showUploadDialog = false
+                            pendingBucketItemForUpload = null
+                        },
                         onSaveOne = { title, caption, day, month, year, uploader, payload, onProgress ->
                             viewModel.uploadMemoryDirect(
                                 context, album, title, caption, day, month, year, uploader, payload, onProgress
                             )
                         },
+                        onFirstMemorySaved = { savedMemoryId ->
+                            if (bucketSource != null) {
+                                viewModel.markBucketItemFulfilled(
+                                    albumId = album.id,
+                                    itemId = bucketSource.id,
+                                    memoryId = savedMemoryId,
+                                    completedDate = todayKey(),
+                                )
+                            }
+                        },
                         onBatchComplete = { okCount, failCount ->
+                            val wasFromBucket = bucketSource != null
                             showUploadDialog = false
+                            pendingBucketItemForUpload = null
                             if (okCount > 0) {
                                 scope.launch {
                                     pinPrefs.syncStreakContext(
@@ -591,6 +855,7 @@ private fun AuthenticatedApp(
                                 }
                             }
                             val msg = when {
+                                wasFromBucket && failCount == 0 -> "Impian tercapai & tersimpan sebagai kenangan! ✨"
                                 failCount == 0 -> "$okCount kenangan berhasil disimpan!"
                                 okCount > 0 -> "$okCount tersimpan, $failCount gagal."
                                 else -> "Gagal mengunggah foto."
@@ -656,6 +921,8 @@ private fun AuthenticatedApp(
                 }
 
                 if (showShareDialog) {
+                    val savedBooksState by viewModel.savedBooksState.collectAsStateWithLifecycle()
+                    val savedBooks = (savedBooksState as? UiState.Success)?.data.orEmpty()
                     ShareAlbumDialog(
                         album = album,
                         savedBooks = savedBooks,
@@ -721,6 +988,29 @@ private fun AuthenticatedApp(
                         prefsState = prefsState,
                         pinPrefs = pinPrefs,
                         onDismiss = { showReminderDialog = false },
+                        onFeedback = { msg -> viewModel.showToast(msg) },
+                    )
+                }
+
+                if (showWidgetComposerDialog) {
+                    WidgetComposerDialog(
+                        album = album,
+                        memories = memories,
+                        streakState = streak,
+                        currentNote = widgetNote,
+                        currentUserId = currentUserId,
+                        currentUserNickname = currentUserNickname,
+                        onDismiss = { showWidgetComposerDialog = false },
+                        onSendNote = { message, photoDataUrl, mode, onComplete ->
+                            viewModel.saveWidgetNote(
+                                albumId = album.id,
+                                senderName = currentUserNickname,
+                                message = message,
+                                photoDataUrl = photoDataUrl,
+                                mode = mode,
+                                onComplete = onComplete,
+                            )
+                        },
                         onFeedback = { msg -> viewModel.showToast(msg) },
                     )
                 }

@@ -12,6 +12,7 @@ import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -46,8 +47,20 @@ object ImageUtils {
     private const val DISK_CACHE_DIR = "full_photos"
     private const val DISK_CACHE_MAX_BYTES = 80L * 1024L * 1024L // 80MB bounded app cache
 
-    // In-memory LRU cache for lightweight gallery thumbnails
-    private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(96) {}
+    // Bounded 2-thread decoder so fast flings never saturate all CPU cores or starve UI/RenderThread
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val thumbDecodeDispatcher = Dispatchers.Default.limitedParallelism(2)
+
+    // Dynamic byte-bounded LRU cache (~1/6 heap, up to 48MB) so large galleries don't evict & re-decode on scroll
+    private val thumbCacheMaxBytes: Int = run {
+        val maxMem = Runtime.getRuntime().maxMemory().coerceAtLeast(32L * 1024L * 1024L)
+        (maxMem / 6L).coerceIn(20L * 1024L * 1024L, 48L * 1024L * 1024L).toInt()
+    }
+    private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(thumbCacheMaxBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return (value.width * value.height * 2).coerceAtLeast(1024)
+        }
+    }
 
     // Small in-memory LRU cache for decoded lightbox display bitmaps (max 2 to keep RAM light)
     private val fullBitmapCache = object : LruCache<String, ImageBitmap>(2) {}
@@ -160,15 +173,34 @@ object ImageUtils {
 
     // --- Decoding Helpers ---
 
-    fun getCachedThumbBitmap(dataUrl: String): ImageBitmap? {
-        if (dataUrl.isBlank()) return null
-        val cacheKey = "${dataUrl.length}_${dataUrl.hashCode()}"
-        return thumbBitmapCache.get(cacheKey)
+    private fun fastCacheKey(dataUrl: String, explicitKey: String?, maxDisplayDim: Int): String {
+        val bucket = if (maxDisplayDim <= 200) "sm" else "md"
+        if (!explicitKey.isNullOrBlank()) return "${bucket}_m_${explicitKey}_${dataUrl.length}"
+        val len = dataUrl.length
+        if (len <= 160) return "${bucket}_s_${len}_${dataUrl.hashCode()}"
+        val mid = len / 2
+        val h1 = dataUrl.substring(0, 48).hashCode()
+        val h2 = dataUrl.substring(mid, mid + 32).hashCode()
+        val h3 = dataUrl.substring(len - 48).hashCode()
+        return "${bucket}_d_${len}_${h1}_${h2}_${h3}"
     }
 
-    fun decodeDataUrlToImageBitmap(dataUrl: String): ImageBitmap? {
+    fun getCachedThumbBitmap(
+        dataUrl: String,
+        explicitKey: String? = null,
+        maxDisplayDim: Int = 448,
+    ): ImageBitmap? {
         if (dataUrl.isBlank()) return null
-        val cacheKey = "${dataUrl.length}_${dataUrl.hashCode()}"
+        return thumbBitmapCache.get(fastCacheKey(dataUrl, explicitKey, maxDisplayDim))
+    }
+
+    fun decodeDataUrlToImageBitmap(
+        dataUrl: String,
+        explicitKey: String? = null,
+        maxDisplayDim: Int = 448,
+    ): ImageBitmap? {
+        if (dataUrl.isBlank()) return null
+        val cacheKey = fastCacheKey(dataUrl, explicitKey, maxDisplayDim)
         thumbBitmapCache.get(cacheKey)?.let { return it }
         return try {
             val base64Part = dataUrl.substringAfter("base64,", "")
@@ -176,13 +208,31 @@ object ImageUtils {
             val bytes = Base64.decode(base64Part, Base64.DEFAULT)
             val isJpeg = dataUrl.startsWith("data:image/jpeg", ignoreCase = true) ||
                 dataUrl.startsWith("data:image/jpg", ignoreCase = true)
-            val opts = if (isJpeg) {
-                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
-            } else {
-                null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val largest = max(bounds.outWidth, bounds.outHeight)
+            if (largest <= 0) return null
+
+            var sampleSize = 1
+            while (largest / sampleSize > maxDisplayDim * 2) {
+                sampleSize *= 2
             }
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
-            val imgBitmap = bitmap.asImageBitmap()
+
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                if (isJpeg) inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            val finalBitmap = if (max(decoded.width, decoded.height) > maxDisplayDim) {
+                val scaled = scaleDownIfNeeded(decoded, maxDisplayDim)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
+            finalBitmap.prepareToDraw()
+            val imgBitmap = finalBitmap.asImageBitmap()
             thumbBitmapCache.put(cacheKey, imgBitmap)
             imgBitmap
         } catch (_: Exception) {
@@ -295,6 +345,28 @@ object ImageUtils {
             originalBytes = originalBytes,
             mimeType = mimeType,
         )
+    }
+
+    /**
+     * Memory-friendly helper for Daily Mission & compact photos: decodes directly at <=640px
+     * and compresses to a lightweight JPEG data URL (<=120KB raw) without buffering raw multi-MB originals.
+     */
+    suspend fun prepareCompactDataUrl(
+        context: Context,
+        uri: Uri,
+        maxDim: Int = THUMB_MAX_DIM,
+        maxRawBytes: Int = THUMB_MAX_BYTES,
+    ): String = withContext(Dispatchers.IO) {
+        val decoded = decodeSampledAndRotated(context, uri, maxDim)
+            ?: error("File bukan gambar yang valid.")
+        try {
+            val scaled = scaleDownIfNeeded(decoded, maxDim)
+            val url = compressBitmapToDataUrl(scaled, maxRawBytes, startQuality = 78, minQuality = 35)
+            if (scaled !== decoded) scaled.recycle()
+            url
+        } finally {
+            if (!decoded.isRecycled) decoded.recycle()
+        }
     }
 
     private fun readRawBytesWithLimit(context: Context, uri: Uri, maxBytes: Long): ByteArray? {

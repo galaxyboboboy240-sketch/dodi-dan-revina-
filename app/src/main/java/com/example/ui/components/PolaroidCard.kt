@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material3.Icon
@@ -32,6 +30,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Memory
 import com.example.data.util.formatMemoryDate
+import com.example.ui.icons.rounded.BrokenImage
 import com.example.ui.theme.CaveatFont
 import com.example.ui.theme.CreamSoft
 import com.example.ui.theme.Ink
@@ -57,6 +59,12 @@ import com.example.ui.theme.WashiPeach
 import com.example.ui.theme.WashiRose
 
 private val WASHI_COLORS = listOf(WashiRose, WashiPeach, WashiLavender, WashiMint, WashiButter)
+private val PolaroidShadowTint = Color(0x183A2D28)
+private val PolaroidCardShape = RoundedCornerShape(8.dp)
+private val PolaroidPhotoShape = RoundedCornerShape(4.dp)
+private val PolaroidPillShape = RoundedCornerShape(50)
+private val PolaroidCardBorder = BorderStroke(1.dp, PaperLine)
+private val PolaroidOverlayBorder = BorderStroke(0.8.dp, PaperLine.copy(alpha = 0.7f))
 
 @Composable
 fun PolaroidCard(
@@ -66,7 +74,7 @@ fun PolaroidCard(
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tilt = remember(memory.id, index) {
+    val tilt = remember(index) {
         when (index % 4) {
             0 -> -1.4f
             1 -> 1.2f
@@ -75,7 +83,13 @@ fun PolaroidCard(
         }
     }
     val tapeColor = remember(index) { WASHI_COLORS[index % WASHI_COLORS.size] }
-    val thumbBitmap = rememberThumbnailBitmap(memory.thumbDataUrl)
+    val thumbBitmap = rememberThumbnailBitmap(memory.thumbDataUrl, cacheKey = memory.id)
+    val dateLabel = remember(memory.day, memory.month, memory.year) {
+        formatMemoryDate(memory.day, memory.month, memory.year, shortMonth = true)
+    }
+    val uniqueReactions = remember(memory.reactions) {
+        memory.reactions.values.filter { it.isNotBlank() }.distinct().take(2)
+    }
 
     Box(
         modifier = modifier
@@ -84,15 +98,24 @@ fun PolaroidCard(
         contentAlignment = Alignment.TopCenter,
     ) {
         Surface(
+            onClick = onClick,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClick)
+                // Lightweight drawn paper drop shadow (avoids expensive rotated RenderNode shadow passes)
+                .drawBehind {
+                    val cr = 8.dp.toPx()
+                    drawRoundRect(
+                        color = PolaroidShadowTint,
+                        topLeft = Offset(1.5.dp.toPx(), 3.dp.toPx()),
+                        size = size,
+                        cornerRadius = CornerRadius(cr, cr),
+                    )
+                }
                 .testTag("polaroid_card_${memory.id}"),
-            shape = RoundedCornerShape(8.dp),
+            shape = PolaroidCardShape,
             color = Ivory,
-            border = BorderStroke(1.dp, PaperLine),
-            shadowElevation = 4.dp,
+            border = PolaroidCardBorder,
+            shadowElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier.padding(
@@ -107,7 +130,7 @@ fun PolaroidCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(1f)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(PolaroidPhotoShape)
                         .background(CreamSoft),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -127,7 +150,7 @@ fun PolaroidCard(
                         )
                     }
 
-                    // Favorite button overlay (48dp touch target)
+                    // Favorite button overlay (48dp touch target, flat border instead of dynamic shadow)
                     IconButton(
                         onClick = onToggleFavorite,
                         modifier = Modifier
@@ -136,8 +159,9 @@ fun PolaroidCard(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.88f),
-                            shadowElevation = 2.dp,
+                            color = Color.White.copy(alpha = 0.90f),
+                            border = PolaroidOverlayBorder,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.size(30.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -152,14 +176,12 @@ fun PolaroidCard(
                     }
 
                     // Partner reaction emoji pill overlay (bottom-left)
-                    val uniqueReactions = remember(memory.reactions) {
-                        memory.reactions.values.filter { it.isNotBlank() }.distinct().take(2)
-                    }
                     if (uniqueReactions.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.90f),
-                            shadowElevation = 2.dp,
+                            shape = PolaroidPillShape,
+                            color = Color.White.copy(alpha = 0.92f),
+                            border = PolaroidOverlayBorder,
+                            shadowElevation = 0.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(6.dp),
@@ -199,13 +221,13 @@ fun PolaroidCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = formatMemoryDate(memory.day, memory.month, memory.year, shortMonth = true),
+                        text = dateLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = InkMuted,
                         maxLines = 1,
                     )
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = PolaroidPillShape,
                         color = RoseSoft,
                     ) {
                         Text(

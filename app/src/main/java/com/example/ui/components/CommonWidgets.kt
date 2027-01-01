@@ -21,8 +21,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.WifiOff
+import com.example.ui.icons.rounded.Schedule
+import com.example.ui.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,6 +63,7 @@ import com.example.ui.theme.RoseBrand
 import com.example.ui.theme.WashiRose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -85,18 +87,22 @@ fun WashiTape(
 fun LiveClockChip(
     modifier: Modifier = Modifier,
     isActive: Boolean = true,
+    isPausedProvider: () -> Boolean = { false },
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isActive, lifecycleOwner) {
+    LaunchedEffect(isActive, lifecycleOwner, isPausedProvider) {
         if (!isActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val now = System.currentTimeMillis()
-                nowMillis = now
-                // Align to next whole second to eliminate drift and extra ticks
-                val delayMs = (1000L - (now % 1000L)).coerceIn(50L, 1000L)
-                delay(delayMs)
+            snapshotFlow { !isPausedProvider() }.collectLatest { running ->
+                if (!running) return@collectLatest
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    nowMillis = now
+                    // Align to next whole second to eliminate drift and extra ticks
+                    val delayMs = (1000L - (now % 1000L)).coerceIn(50L, 1000L)
+                    delay(delayMs)
+                }
             }
         }
     }
@@ -235,12 +241,24 @@ fun activeDropdownColors(visuallyEnabled: Boolean = true): TextFieldColors {
  * otherwise decodes off the Main thread on Dispatchers.Default to keep scrolling cool and smooth.
  */
 @Composable
-fun rememberThumbnailBitmap(dataUrl: String): ImageBitmap? {
-    val cached = remember(dataUrl) { ImageUtils.getCachedThumbBitmap(dataUrl) }
-    val state = produceState<ImageBitmap?>(initialValue = cached, key1 = dataUrl) {
+fun rememberThumbnailBitmap(
+    dataUrl: String,
+    cacheKey: String? = null,
+    maxDisplayDim: Int = 448,
+): ImageBitmap? {
+    val cached = remember(cacheKey, dataUrl.length, maxDisplayDim) {
+        ImageUtils.getCachedThumbBitmap(dataUrl, cacheKey, maxDisplayDim)
+    }
+    val state = produceState<ImageBitmap?>(
+        initialValue = cached,
+        key1 = cacheKey ?: dataUrl,
+        key2 = maxDisplayDim,
+    ) {
         if (value == null && dataUrl.isNotBlank()) {
-            value = withContext(Dispatchers.Default) {
-                ImageUtils.decodeDataUrlToImageBitmap(dataUrl)
+            // Brief settle avoids wasting CPU decoding photos that fly off-screen during a fast fling
+            delay(45L)
+            value = withContext(ImageUtils.thumbDecodeDispatcher) {
+                ImageUtils.decodeDataUrlToImageBitmap(dataUrl, cacheKey, maxDisplayDim)
             }
         }
     }

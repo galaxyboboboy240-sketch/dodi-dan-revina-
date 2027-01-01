@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Our Memories</string>
+    <string name="widget_description">Foto kenangan bergulir otomatis tiap 3 detik, On This Day, hitung mundur anniversary, dan api streak di layar utama HP-mu.</string>
+    <string name="widget_partner_description">Terima pesan &amp; foto spesial langsung dari pasangan di layar utama HP.</string>
 </resources>

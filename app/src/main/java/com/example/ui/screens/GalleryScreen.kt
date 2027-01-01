@@ -5,15 +5,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -23,21 +19,22 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Event
+import com.example.ui.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.Key
+import com.example.ui.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Slideshow
-import androidx.compose.material.icons.rounded.SwapHoriz
+import com.example.ui.icons.rounded.NotificationsActive
+import com.example.ui.icons.rounded.Palette
+import com.example.ui.icons.rounded.PersonAdd
+import com.example.ui.icons.rounded.PhotoLibrary
+import com.example.ui.icons.rounded.Slideshow
+import com.example.ui.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -50,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -93,7 +89,6 @@ import com.example.ui.theme.RoseDeep
 import com.example.ui.theme.RoseSoft
 import com.example.ui.viewmodel.FilterState
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GalleryScreen(
     album: Album,
@@ -120,8 +115,8 @@ fun GalleryScreen(
     onOpenChangePin: () -> Unit,
     onOpenSpecialDates: () -> Unit,
     onOpenReminderSettings: () -> Unit,
+    onOpenWidgetComposer: () -> Unit,
     onLockGallery: () -> Unit,
-    onOpenAlbumSwitcher: () -> Unit,
     onStartSlideshow: () -> Unit,
     animationsEnabled: Boolean = true,
     reminderEnabled: Boolean = false,
@@ -135,10 +130,13 @@ fun GalleryScreen(
     val hasMore = filteredMemories.size > visibleMemories.size
     val anniversary = remember(album.anniversaryDate) { computeAnniversaryStats(album.anniversaryDate) }
     var showTopMenu by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    val isScrollingProvider = remember(gridState) { { gridState.isScrollInProgress } }
 
     AmbientBackground(
         preset = bgTheme,
         animateParticles = animationsEnabled,
+        isScrollingProvider = isScrollingProvider,
     ) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -178,6 +176,7 @@ fun GalleryScreen(
                 }
 
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(
                         start = 14.dp,
@@ -192,12 +191,12 @@ fun GalleryScreen(
                         .fillMaxSize(),
                 ) {
                     // Top action bar
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "header_topbar", contentType = "topbar", span = { GridItemSpan(maxLineSpan) }) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = Ivory.copy(alpha = 0.90f),
                             border = BorderStroke(1.dp, PaperLine),
-                            shadowElevation = 2.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Row(
@@ -239,6 +238,12 @@ fun GalleryScreen(
                                 }
 
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onOpenWidgetComposer,
+                                        modifier = Modifier.testTag("topbar_widget_button"),
+                                    ) {
+                                        Icon(Icons.Rounded.Widgets, contentDescription = "Widget layar utama", tint = RoseDeep)
+                                    }
                                     IconButton(
                                         onClick = onLockGallery,
                                         modifier = Modifier.testTag("topbar_lock_button"),
@@ -321,19 +326,19 @@ fun GalleryScreen(
 
                     // Offline notice
                     if (!isOnline) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "offline_banner", contentType = "offline_banner", span = { GridItemSpan(maxLineSpan) }) {
                             OfflineBanner()
                         }
                     }
 
                     // Hero Anniversary Card
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "hero_anniversary", contentType = "hero", span = { GridItemSpan(maxLineSpan) }) {
                         Box(contentAlignment = Alignment.TopCenter) {
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
                                 color = Ivory.copy(alpha = 0.94f),
                                 border = BorderStroke(1.dp, PaperLine),
-                                shadowElevation = 3.dp,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 8.dp),
@@ -380,31 +385,10 @@ fun GalleryScreen(
                                         textAlign = TextAlign.Center,
                                     )
 
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        itemVerticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        LiveClockChip(isActive = animationsEnabled)
-                                        TextButton(
-                                            onClick = onOpenAlbumSwitcher,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.testTag("hero_switch_album_button"),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.SwapHoriz,
-                                                contentDescription = null,
-                                                tint = RoseBrand,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Spacer(modifier = Modifier.size(3.dp))
-                                            Text(
-                                                text = "Ganti album",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = RoseBrand,
-                                            )
-                                        }
-                                    }
+                                    LiveClockChip(
+                                        isActive = animationsEnabled,
+                                        isPausedProvider = isScrollingProvider,
+                                    )
 
                                     // 3 Stat boxes
                                     Row(
@@ -437,28 +421,31 @@ fun GalleryScreen(
                     }
 
                     // Streak Card
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "streak_card", contentType = "streak", span = { GridItemSpan(maxLineSpan) }) {
                         StreakCard(
                             album = album,
                             streakState = streakState,
                             animateFlame = animationsEnabled,
+                            isScrollingProvider = isScrollingProvider,
                             reminderEnabled = reminderEnabled,
                             reminderTimeText = reminderTimeText,
                             onOpenReminder = onOpenReminderSettings,
                         )
                     }
 
-                    // Couple Special Dates Countdown Strip
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        SpecialDatesStrip(
-                            specialDates = specialDates,
-                            onManageClick = onOpenSpecialDates,
-                        )
+                    // Couple Special Dates Countdown Strip (shown only when dates exist; manage via ⋮ menu)
+                    if (specialDates.isNotEmpty()) {
+                        item(key = "special_dates", contentType = "special_dates", span = { GridItemSpan(maxLineSpan) }) {
+                            SpecialDatesStrip(
+                                specialDates = specialDates,
+                                onManageClick = onOpenSpecialDates,
+                            )
+                        }
                     }
 
                     // "Hari Ini di Tahun Lalu" Flashback Card
                     if (onThisDayMemories.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "on_this_day", contentType = "on_this_day", span = { GridItemSpan(maxLineSpan) }) {
                             OnThisDayCard(
                                 memories = onThisDayMemories,
                                 onMemoryClick = onMemoryClick,
@@ -466,25 +453,27 @@ fun GalleryScreen(
                         }
                     }
 
-                    // Timeline Filter Card
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        TimelineFilterCard(
-                            availableYears = availableYears,
-                            selectedYear = filterState.selectedYear,
-                            selectedMonth = filterState.selectedMonth,
-                            onlyFavorites = filterState.onlyFavorites,
-                            favoriteCount = favoriteCount,
-                            searchQuery = filterState.searchQuery,
-                            onSearchQueryChange = onSearchQueryChange,
-                            onYearChange = onYearChange,
-                            onMonthChange = onMonthChange,
-                            onToggleFavorites = onToggleOnlyFavorites,
-                        )
+                    // Timeline Filter Card (hidden until there is at least 1 memory)
+                    if (memories.isNotEmpty()) {
+                        item(key = "timeline_filter", contentType = "timeline_filter", span = { GridItemSpan(maxLineSpan) }) {
+                            TimelineFilterCard(
+                                availableYears = availableYears,
+                                selectedYear = filterState.selectedYear,
+                                selectedMonth = filterState.selectedMonth,
+                                onlyFavorites = filterState.onlyFavorites,
+                                favoriteCount = favoriteCount,
+                                searchQuery = filterState.searchQuery,
+                                onSearchQueryChange = onSearchQueryChange,
+                                onYearChange = onYearChange,
+                                onMonthChange = onMonthChange,
+                                onToggleFavorites = onToggleOnlyFavorites,
+                            )
+                        }
                     }
 
                     // Polaroid Grid or Empty state
                     if (visibleMemories.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "empty_gallery", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                             Surface(
                                 shape = RoundedCornerShape(22.dp),
                                 color = Ivory.copy(alpha = 0.88f),
@@ -550,7 +539,7 @@ fun GalleryScreen(
                         }
                     } else {
                         // Compact gallery count + Slideshow trigger bar
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "gallery_toolbar", contentType = "gallery_toolbar", span = { GridItemSpan(maxLineSpan) }) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -568,7 +557,7 @@ fun GalleryScreen(
                                     shape = RoundedCornerShape(50),
                                     color = Ivory.copy(alpha = 0.94f),
                                     border = BorderStroke(1.dp, RoseBorder),
-                                    shadowElevation = 1.dp,
+                                    shadowElevation = 0.dp,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("gallery_slideshow_button"),
@@ -597,6 +586,7 @@ fun GalleryScreen(
                         itemsIndexed(
                             items = visibleMemories,
                             key = { _, item -> item.id },
+                            contentType = { _, _ -> "polaroid" },
                         ) { index, memory ->
                             PolaroidCard(
                                 memory = memory,
@@ -607,7 +597,7 @@ fun GalleryScreen(
                         }
 
                         if (hasMore) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
+                            item(key = "load_more", contentType = "load_more", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()

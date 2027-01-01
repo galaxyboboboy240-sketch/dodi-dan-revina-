@@ -22,13 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import com.example.ui.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsNone
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import com.example.ui.icons.rounded.ExpandLess
+import com.example.ui.icons.rounded.ExpandMore
+import com.example.ui.icons.rounded.NotificationsActive
+import com.example.ui.icons.rounded.NotificationsNone
+import com.example.ui.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +69,7 @@ import com.example.ui.theme.InkMuted
 import com.example.ui.theme.Ivory
 import com.example.ui.theme.PaperLine
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -76,6 +78,7 @@ fun StreakCard(
     streakState: StreakState?,
     modifier: Modifier = Modifier,
     animateFlame: Boolean = true,
+    isScrollingProvider: () -> Boolean = { false },
     reminderEnabled: Boolean = false,
     reminderTimeText: String = "",
     onOpenReminder: (() -> Unit)? = null,
@@ -118,7 +121,7 @@ fun StreakCard(
         shape = RoundedCornerShape(20.dp),
         color = Color.Transparent,
         border = BorderStroke(1.2.dp, tier.cardBorder),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -152,6 +155,7 @@ fun StreakCard(
                             isDying = isDying,
                             size = 36.dp,
                             animate = animateFlame,
+                            isScrollingProvider = isScrollingProvider,
                         )
                     }
                 }
@@ -197,7 +201,10 @@ fun StreakCard(
                         }
                     }
                     if (isDying) {
-                        AtRiskCountdownText(isActive = animateFlame)
+                        AtRiskCountdownText(
+                            isActive = animateFlame,
+                            isScrollingProvider = isScrollingProvider,
+                        )
                     } else {
                         val staticHeadline = when (eval.mood) {
                             StreakMood.WAITING_JOIN -> "Menunggu pasangan gabung"
@@ -497,17 +504,23 @@ private fun PartnerStreakChip(
 }
 
 @Composable
-private fun AtRiskCountdownText(isActive: Boolean) {
+private fun AtRiskCountdownText(
+    isActive: Boolean,
+    isScrollingProvider: () -> Boolean = { false },
+) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(isActive, lifecycleOwner) {
+    LaunchedEffect(isActive, lifecycleOwner, isScrollingProvider) {
         if (!isActive) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                val now = System.currentTimeMillis()
-                nowMillis = now
-                delay((1000L - (now % 1000L)).coerceIn(50L, 1000L))
+            snapshotFlow { !isScrollingProvider() }.collectLatest { running ->
+                if (!running) return@collectLatest
+                while (true) {
+                    val now = System.currentTimeMillis()
+                    nowMillis = now
+                    delay((1000L - (now % 1000L)).coerceIn(50L, 1000L))
+                }
             }
         }
     }

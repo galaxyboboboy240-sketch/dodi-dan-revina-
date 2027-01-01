@@ -3,6 +3,10 @@ package com.example.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.Album
+import com.example.data.model.BucketCategory
+import com.example.data.model.BucketItem
+import com.example.data.model.DailyChallengeEntry
+import com.example.data.model.DailyChallengePrompt
 import com.example.data.model.Memory
 import com.example.data.model.MemoryComment
 import com.example.data.model.QuizScore
@@ -10,11 +14,13 @@ import com.example.data.model.SavedBook
 import com.example.data.model.SpecialDate
 import com.example.data.model.StreakState
 import com.example.data.model.UserProfile
+import com.example.data.model.WidgetNote
 import com.example.data.remote.AlbumRepository
 import com.example.data.remote.friendlyFirestoreErrorMessage
 import com.example.data.util.OriginalPhotoData
 import com.example.data.util.OriginalPhotoPayload
 import com.example.data.util.parseIsoDate
+import com.example.data.util.todayKey
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -24,6 +30,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -76,9 +83,11 @@ class MemoriesViewModel(
         .asUiState()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    private val activeAlbumIdFlow: Flow<String?> = profileState.map { state ->
-        (state as? UiState.Success)?.data?.albumId?.takeIf { it.isNotBlank() }
-    }
+    private val activeAlbumIdFlow: Flow<String?> = profileState
+        .map { state ->
+            (state as? UiState.Success)?.data?.albumId?.takeIf { it.isNotBlank() }
+        }
+        .distinctUntilChanged()
 
     // Active Album stream
     val albumState: StateFlow<UiState<Album?>> = activeAlbumIdFlow
@@ -117,6 +126,38 @@ class MemoriesViewModel(
         .flatMapLatest { albumId ->
             if (albumId == null) flowOf(UiState.Success(emptyList()))
             else repository.observeQuizScores(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Couple bucket list stream
+    val bucketListState: StateFlow<UiState<List<BucketItem>>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeBucketList(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Shared partner Home Screen widget note stream
+    val widgetNoteState: StateFlow<UiState<WidgetNote?>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(null))
+            else repository.observeWidgetNote(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Daily couple photo challenge stream (recent 30 days - collected only while Misi tab is open)
+    val dailyChallengesState: StateFlow<UiState<List<DailyChallengeEntry>>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeDailyChallenges(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Lightweight single-doc observer for today's mission badge dot on the bottom bar
+    val todayChallengeState: StateFlow<UiState<DailyChallengeEntry?>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(null))
+            else repository.observeTodayDailyChallenge(albumId, todayKey(), currentUserId).asUiState()
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
@@ -337,6 +378,139 @@ class MemoriesViewModel(
             val result = repository.saveQuizResult(albumId, displayName, roundScore, roundBestStreak)
             result.onSuccess { isNewRecord ->
                 onComplete(isNewRecord)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    // --- Bucket List Mutations ---
+
+    fun addBucketItem(
+        albumId: String,
+        title: String,
+        note: String,
+        category: BucketCategory,
+        emoji: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.addBucketItem(albumId, title, note, category, emoji)
+            result.onSuccess {
+                _toastMessage.value = "Impian baru ditambahkan! ✨"
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun updateBucketItem(
+        albumId: String,
+        itemId: String,
+        title: String,
+        note: String,
+        category: BucketCategory,
+        emoji: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.updateBucketItem(albumId, itemId, title, note, category, emoji)
+            result.onSuccess {
+                _toastMessage.value = "Impian diperbarui."
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun toggleBucketItemCompleted(albumId: String, item: BucketItem) {
+        val nextCompleted = !item.completed
+        val nextDate = if (nextCompleted) todayKey() else ""
+        viewModelScope.launch {
+            val result = repository.setBucketItemCompleted(albumId, item.id, nextCompleted, nextDate)
+            result.onSuccess {
+                _toastMessage.value = if (nextCompleted) {
+                    "Yeay! \"${item.title}\" tercapai 🎉"
+                } else {
+                    "Status dikembalikan ke belum tercapai."
+                }
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun markBucketItemFulfilled(
+        albumId: String,
+        itemId: String,
+        memoryId: String,
+        completedDate: String = todayKey(),
+    ) {
+        viewModelScope.launch {
+            repository.linkBucketItemMemory(albumId, itemId, memoryId, completedDate)
+                .onFailure { err ->
+                    _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                }
+        }
+    }
+
+    fun deleteBucketItem(albumId: String, itemId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteBucketItem(albumId, itemId)
+            result.onSuccess {
+                _toastMessage.value = "Impian dihapus dari daftar."
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    // --- Partner Widget Note Mutations ---
+
+    fun saveWidgetNote(
+        albumId: String,
+        senderName: String,
+        message: String,
+        photoDataUrl: String,
+        mode: String = "note",
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.saveWidgetNote(albumId, senderName, message, photoDataUrl, mode)
+            result.onSuccess {
+                _toastMessage.value = if (mode == "note") {
+                    "Pesan terkirim ke widget pasangan! 💌"
+                } else {
+                    "Widget kembali menampilkan foto acak & On This Day."
+                }
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    // --- Daily Couple Photo Challenges ---
+
+    fun submitDailyChallengePhoto(
+        album: Album,
+        dateKey: String,
+        prompt: DailyChallengePrompt,
+        photoDataUrl: String,
+        caption: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.submitDailyChallengePhoto(album, dateKey, prompt, photoDataUrl, caption)
+            result.onSuccess {
+                _toastMessage.value = "Foto misi hari ini terkirim! 📸"
+                onComplete(true)
             }.onFailure { err ->
                 _toastMessage.value = friendlyFirestoreErrorMessage(err)
                 onComplete(false)

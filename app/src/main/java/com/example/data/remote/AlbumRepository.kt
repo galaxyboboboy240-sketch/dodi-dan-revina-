@@ -4,6 +4,10 @@ import android.content.Context
 import android.util.Base64
 import com.example.R
 import com.example.data.model.Album
+import com.example.data.model.BucketCategory
+import com.example.data.model.BucketItem
+import com.example.data.model.DailyChallengeEntry
+import com.example.data.model.DailyChallengePrompt
 import com.example.data.model.Memory
 import com.example.data.model.MemoryComment
 import com.example.data.model.QuizScore
@@ -11,6 +15,7 @@ import com.example.data.model.SavedBook
 import com.example.data.model.SpecialDate
 import com.example.data.model.StreakState
 import com.example.data.model.UserProfile
+import com.example.data.model.WidgetNote
 import com.example.data.util.ImageUtils
 import com.example.data.util.OriginalPhotoData
 import com.example.data.util.OriginalPhotoPayload
@@ -22,9 +27,11 @@ import com.example.data.util.sanitizeInviteCode
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -172,6 +179,96 @@ class AlbumRepository(private val db: FirebaseFirestore) {
                 logIfActiveUser(error, OperationType.LIST, "albums/$albumId/quizScores", currentUserId)
                 throw error
             }
+
+    fun observeBucketList(albumId: String, currentUserId: String): Flow<List<BucketItem>> =
+        db.collection("albums").document(albumId).collection("bucketList")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(BucketItem::class.java, ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareBy<BucketItem> { it.completed }
+                            .thenByDescending { it.updatedAt?.toDate()?.time ?: Long.MAX_VALUE }
+                            .thenByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
+                    )
+            }
+            .flowOn(Dispatchers.Default)
+            .catch { error ->
+                logIfActiveUser(error, OperationType.LIST, "albums/$albumId/bucketList", currentUserId)
+                throw error
+            }
+
+    fun observeWidgetNote(albumId: String, currentUserId: String): Flow<WidgetNote?> =
+        db.collection("albums").document(albumId).collection("widgetNote").document("current")
+            .snapshots()
+            .map { snap ->
+                if (snap.exists()) snap.toObject(WidgetNote::class.java, ServerTimestampBehavior.ESTIMATE)
+                else null
+            }
+            .catch { error ->
+                logIfActiveUser(error, OperationType.GET, "albums/$albumId/widgetNote/current", currentUserId)
+                throw error
+            }
+
+    fun observeDailyChallenges(albumId: String, currentUserId: String): Flow<List<DailyChallengeEntry>> =
+        db.collection("albums").document(albumId).collection("dailyChallenges")
+            .orderBy(FieldPath.documentId(), Query.Direction.DESCENDING)
+            .limit(30)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(DailyChallengeEntry::class.java, ServerTimestampBehavior.ESTIMATE)
+            }
+            .flowOn(Dispatchers.Default)
+            .catch { error ->
+                logIfActiveUser(error, OperationType.LIST, "albums/$albumId/dailyChallenges", currentUserId)
+                throw error
+            }
+
+    fun observeTodayDailyChallenge(
+        albumId: String,
+        dateKey: String,
+        currentUserId: String,
+    ): Flow<DailyChallengeEntry?> =
+        db.collection("albums").document(albumId)
+            .collection("dailyChallenges").document(dateKey)
+            .snapshots()
+            .map { snap ->
+                if (snap.exists()) snap.toObject(DailyChallengeEntry::class.java, ServerTimestampBehavior.ESTIMATE)
+                else null
+            }
+            .catch { error ->
+                logIfActiveUser(error, OperationType.GET, "albums/$albumId/dailyChallenges/$dateKey", currentUserId)
+                throw error
+            }
+
+    suspend fun fetchWidgetNoteOnce(albumId: String): WidgetNote? {
+        return try {
+            requireUserId()
+            val snap = db.collection("albums").document(albumId)
+                .collection("widgetNote").document("current")
+                .get().await()
+            if (snap.exists()) snap.toObject(WidgetNote::class.java, ServerTimestampBehavior.ESTIMATE)
+            else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun fetchStreakOnce(albumId: String): StreakState? {
+        return try {
+            requireUserId()
+            val snap = db.collection("albums").document(albumId)
+                .collection("streak").document("current")
+                .get().await()
+            if (snap.exists()) snap.toObject(StreakState::class.java, ServerTimestampBehavior.ESTIMATE)
+            else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun logIfActiveUser(error: Throwable, op: OperationType, path: String, expectedUid: String) {
         val fsError = generateSequence(error) { it.cause }
@@ -1080,6 +1177,272 @@ class AlbumRepository(private val db: FirebaseFirestore) {
                 beatBest
             }.await()
             Result.success(isNewRecord)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Couple Bucket List ---
+
+    suspend fun addBucketItem(
+        albumId: String,
+        title: String,
+        note: String,
+        category: BucketCategory,
+        emoji: String,
+    ): Result<String> {
+        var logPath = "albums/$albumId/bucketList"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(80)
+            if (cleanTitle.isBlank()) {
+                return Result.failure(IllegalArgumentException("Judul impian wajib diisi."))
+            }
+            val cleanNote = note.trim().take(400)
+            val cleanEmoji = emoji.trim().ifBlank { category.emoji }.take(16)
+            val ref = db.collection("albums").document(albumId).collection("bucketList").document()
+            logPath = ref.path
+            ref.set(
+                mapOf(
+                    "title" to cleanTitle,
+                    "note" to cleanNote,
+                    "category" to category.id,
+                    "emoji" to cleanEmoji,
+                    "completed" to false,
+                    "completedDate" to "",
+                    "linkedMemoryId" to "",
+                    "authorUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateBucketItem(
+        albumId: String,
+        itemId: String,
+        title: String,
+        note: String,
+        category: BucketCategory,
+        emoji: String,
+    ): Result<Unit> {
+        val logPath = "albums/$albumId/bucketList/$itemId"
+        return try {
+            requireUserId()
+            val cleanTitle = title.trim().take(80)
+            if (cleanTitle.isBlank()) {
+                return Result.failure(IllegalArgumentException("Judul impian wajib diisi."))
+            }
+            val cleanNote = note.trim().take(400)
+            val cleanEmoji = emoji.trim().ifBlank { category.emoji }.take(16)
+            db.collection("albums").document(albumId).collection("bucketList").document(itemId)
+                .update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "note" to cleanNote,
+                        "category" to category.id,
+                        "emoji" to cleanEmoji,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setBucketItemCompleted(
+        albumId: String,
+        itemId: String,
+        completed: Boolean,
+        completedDate: String,
+    ): Result<Unit> {
+        val logPath = "albums/$albumId/bucketList/$itemId"
+        return try {
+            requireUserId()
+            val cleanDate = if (completed && isValidIsoDate(completedDate)) completedDate else ""
+            db.collection("albums").document(albumId).collection("bucketList").document(itemId)
+                .update(
+                    mapOf(
+                        "completed" to completed,
+                        "completedDate" to cleanDate,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun linkBucketItemMemory(
+        albumId: String,
+        itemId: String,
+        memoryId: String,
+        completedDate: String,
+    ): Result<Unit> {
+        val logPath = "albums/$albumId/bucketList/$itemId"
+        return try {
+            requireUserId()
+            val cleanDate = completedDate.takeIf { isValidIsoDate(it) }.orEmpty()
+            val cleanMemoryId = memoryId.trim().take(128)
+            db.collection("albums").document(albumId).collection("bucketList").document(itemId)
+                .update(
+                    mapOf(
+                        "completed" to true,
+                        "completedDate" to cleanDate,
+                        "linkedMemoryId" to cleanMemoryId,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBucketItem(albumId: String, itemId: String): Result<Unit> {
+        val logPath = "albums/$albumId/bucketList/$itemId"
+        return try {
+            requireUserId()
+            db.collection("albums").document(albumId).collection("bucketList").document(itemId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Shared Partner Home Screen Widget Note ---
+
+    suspend fun saveWidgetNote(
+        albumId: String,
+        senderName: String,
+        message: String,
+        photoDataUrl: String,
+        mode: String = "note",
+    ): Result<Unit> {
+        val logPath = "albums/$albumId/widgetNote/current"
+        return try {
+            val uid = requireUserId()
+            val cleanMessage = message.trim().take(220)
+            val cleanSender = senderName.trim().ifBlank { requireDisplayName() }.take(40)
+            val cleanMode = if (mode == "memory") "memory" else "note"
+            if (cleanMode == "note" && cleanMessage.isBlank() && photoDataUrl.isBlank()) {
+                return Result.failure(IllegalArgumentException("Tulis pesan atau pilih foto terlebih dahulu."))
+            }
+            val ref = db.collection("albums").document(albumId)
+                .collection("widgetNote").document("current")
+            val exists = ref.get().await().exists()
+            val payload = mapOf(
+                "message" to cleanMessage,
+                "senderUid" to uid,
+                "senderName" to cleanSender,
+                "photoDataUrl" to photoDataUrl,
+                "mode" to cleanMode,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (exists) {
+                ref.update(payload).await()
+            } else {
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Daily Couple Photo Challenges ---
+
+    suspend fun submitDailyChallengePhoto(
+        album: Album,
+        dateKey: String,
+        prompt: DailyChallengePrompt,
+        photoDataUrl: String,
+        caption: String,
+    ): Result<Unit> {
+        val logPath = "albums/${album.id}/dailyChallenges/$dateKey"
+        return try {
+            val uid = requireUserId()
+            if (!isValidIsoDate(dateKey)) {
+                return Result.failure(IllegalArgumentException("Tanggal misi tidak valid."))
+            }
+            if (photoDataUrl.isBlank()) {
+                return Result.failure(IllegalArgumentException("Pilih foto terlebih dahulu."))
+            }
+            val isOwner = album.ownerUid == uid
+            val isPartner = album.partnerUid == uid
+            if (!isOwner && !isPartner) {
+                return Result.failure(IllegalStateException("Kamu belum terdaftar sebagai anggota album ini."))
+            }
+
+            val cleanCaption = caption.trim().take(200)
+            val nowMs = System.currentTimeMillis()
+            val ref = db.collection("albums").document(album.id)
+                .collection("dailyChallenges").document(dateKey)
+
+            db.runTransaction { tx ->
+                val snap = tx.get(ref)
+                if (snap.exists()) {
+                    val updates = if (isOwner) {
+                        mapOf(
+                            "ownerPhotoDataUrl" to photoDataUrl,
+                            "ownerCaption" to cleanCaption,
+                            "ownerSubmittedAt" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    } else {
+                        mapOf(
+                            "partnerPhotoDataUrl" to photoDataUrl,
+                            "partnerCaption" to cleanCaption,
+                            "partnerSubmittedAt" to nowMs,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    }
+                    tx.update(ref, updates)
+                } else {
+                    val payload = mapOf(
+                        "promptId" to prompt.id,
+                        "promptTitle" to prompt.title.take(120),
+                        "promptEmoji" to prompt.emoji.take(16),
+                        "ownerPhotoDataUrl" to if (isOwner) photoDataUrl else "",
+                        "ownerCaption" to if (isOwner) cleanCaption else "",
+                        "ownerSubmittedAt" to if (isOwner) nowMs else 0L,
+                        "partnerPhotoDataUrl" to if (!isOwner) photoDataUrl else "",
+                        "partnerCaption" to if (!isOwner) cleanCaption else "",
+                        "partnerSubmittedAt" to if (!isOwner) nowMs else 0L,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    tx.set(ref, payload)
+                }
+            }.await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

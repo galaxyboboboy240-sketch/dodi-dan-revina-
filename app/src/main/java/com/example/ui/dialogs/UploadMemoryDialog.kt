@@ -26,9 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import com.example.ui.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.CalendarMonth
+import com.example.ui.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -103,8 +103,12 @@ fun UploadMemoryDialog(
     album: Album,
     availableYears: List<Int>,
     isOwner: Boolean,
+    prefillTitle: String = "",
+    prefillCaption: String = "",
+    sourceBucketLabel: String = "",
     onDismiss: () -> Unit,
     onSaveOne: suspend (title: String, caption: String, day: Int, month: Int, year: Int, uploadedBy: String, payload: OriginalPhotoPayload, onProgress: (String) -> Unit) -> Result<String>,
+    onFirstMemorySaved: (memoryId: String) -> Unit = {},
     onBatchComplete: (successCount: Int, failCount: Int) -> Unit,
 ) {
     val context = LocalContext.current
@@ -127,8 +131,8 @@ fun UploadMemoryDialog(
         mutableStateOf(if (isOwner) album.ownerNickname else album.partnerNickname)
     }
 
-    var title by remember { mutableStateOf("") }
-    var caption by remember { mutableStateOf("") }
+    var title by remember(prefillTitle) { mutableStateOf(prefillTitle.take(70)) }
+    var caption by remember(prefillCaption) { mutableStateOf(prefillCaption.take(1000)) }
     var pickedUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var previews by remember { mutableStateOf<List<PickedPreview>>(emptyList()) }
 
@@ -176,10 +180,14 @@ fun UploadMemoryDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column {
-                        Text("Tambah Kenangan", style = MaterialTheme.typography.headlineMedium, color = Ink)
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            "Pilih hingga 10 foto sekaligus (kualitas asli terjaga, maks 15 MB/foto).",
+                            text = if (sourceBucketLabel.isNotBlank()) "Abadikan Impian" else "Tambah Kenangan",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Ink,
+                        )
+                        Text(
+                            text = "Pilih hingga 10 foto sekaligus (kualitas asli terjaga, maks 15 MB/foto).",
                             style = MaterialTheme.typography.labelSmall,
                             color = InkMuted,
                         )
@@ -199,6 +207,22 @@ fun UploadMemoryDialog(
                         .padding(horizontal = 20.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    if (sourceBucketLabel.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = RoseSoft,
+                            border = BorderStroke(1.dp, RoseBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "✨ Mewujudkan impian: $sourceBucketLabel",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = RoseDeep,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+
                     // Photo Picker Button
                     OutlinedButton(
                         onClick = {
@@ -542,6 +566,7 @@ fun UploadMemoryDialog(
                                 errorText = ""
                                 var okCount = 0
                                 var failCount = 0
+                                var firstSavedId: String? = null
                                 var lastErrorMessage = ""
                                 pickedUris.forEachIndexed { idx, uri ->
                                     uploadIndex = idx
@@ -556,6 +581,11 @@ fun UploadMemoryDialog(
                                         }
                                         if (res.isSuccess) {
                                             okCount++
+                                            val savedId = res.getOrNull()
+                                            if (firstSavedId == null && !savedId.isNullOrBlank()) {
+                                                firstSavedId = savedId
+                                                onFirstMemorySaved(savedId)
+                                            }
                                         } else {
                                             failCount++
                                             val err = res.exceptionOrNull()

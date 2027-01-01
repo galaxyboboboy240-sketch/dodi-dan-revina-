@@ -654,6 +654,162 @@ test("QuizScores enforce own-UID writes and album-member scoreboard reads", asyn
   );
 });
 
+test("bucketList: members can create, toggle, link memory, edit, delete; outsiders and invalid payloads denied", async () => {
+  await seedAlbumWithOwnerAndPartner(true);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+  const itemRef = aliceDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_001");
+
+  // Alice creates a bucket list item
+  await assertSucceeds(
+    itemRef.set({
+      title: "Road trip ke Bandung",
+      note: "Berangkat pagi, mampir kopi Lembang",
+      category: "travel",
+      emoji: "✈️",
+      completed: false,
+      completedDate: "",
+      linkedMemoryId: "",
+      authorUid: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Invalid category rejected
+  await assertFails(
+    aliceDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_bad").set({
+      title: "Invalid",
+      note: "",
+      category: "unknown",
+      emoji: "✨",
+      completed: false,
+      completedDate: "",
+      linkedMemoryId: "",
+      authorUid: ALICE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob (partner) can read, list, toggle completed, and link a memory
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("bucketList").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_001").update({
+      completed: true,
+      completedDate: "2027-01-01",
+      linkedMemoryId: MEMORY_ID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob cannot spoof authorUid on update
+  await assertFails(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_001").update({
+      authorUid: BOB_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Outsider Eve cannot read, create, update, or delete
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("bucketList").get()
+  );
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_eve").set({
+      title: "Intrude",
+      note: "",
+      category: "fun",
+      emoji: "🎉",
+      completed: false,
+      completedDate: "",
+      linkedMemoryId: "",
+      authorUid: EVE_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_001").delete()
+  );
+
+  // Partner Bob can delete item
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("bucketList").doc("wish_001").delete()
+  );
+});
+
+test("widgetNote: members can send/update note and photo; outsiders and invalid payloads denied", async () => {
+  await seedAlbumWithOwnerAndPartner(true);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const ts = new Date(Date.now() - 2000);
+  const noteRef = aliceDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current");
+
+  // Alice sends a note with photo
+  await assertSucceeds(
+    noteRef.set({
+      message: "Sayang aku minta maaf ya",
+      senderUid: ALICE_UID,
+      senderName: "Aku",
+      photoDataUrl: SAMPLE_DATA_URL,
+      mode: "note",
+      updatedAt: ts,
+    })
+  );
+
+  // Partner Bob reads it and replies
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").update({
+      message: "Iya sayang, udah dimaafin",
+      senderUid: BOB_UID,
+      senderName: "Dia",
+      photoDataUrl: "",
+      mode: "note",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject spoofing senderUid
+  await assertFails(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").update({
+      senderUid: ALICE_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid mode
+  await assertFails(
+    aliceDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").update({
+      mode: "invalid",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Outsider Eve cannot read or write
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").get()
+  );
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("widgetNote").doc("current").set({
+      message: "Spam",
+      senderUid: EVE_UID,
+      senderName: "Eve",
+      photoDataUrl: "",
+      mode: "note",
+      updatedAt: ts,
+    })
+  );
+});
+
 
 
 

@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -22,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +61,7 @@ fun SpecialDatesStrip(
         contentPadding = PaddingValues(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(sorted, key = { it.first.id }) { (item, cd) ->
+        items(sorted, key = { it.first.id }, contentType = { "special_date" }) { (item, cd) ->
             val highlight = cd.isToday || (!cd.isPastOneTime && cd.daysUntil <= 7)
             Surface(
                 onClick = onManageClick,
@@ -99,7 +97,7 @@ fun SpecialDatesStrip(
             }
         }
 
-        item(key = "add_special_date") {
+        item(key = "add_special_date", contentType = "special_date_add") {
             Surface(
                 onClick = onManageClick,
                 shape = RoundedCornerShape(50),
@@ -115,13 +113,13 @@ fun SpecialDatesStrip(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = if (sorted.isEmpty()) Icons.Rounded.Event else Icons.Rounded.Add,
+                        imageVector = Icons.Rounded.Add,
                         contentDescription = "Kelola tanggal spesial",
                         tint = RoseBrand,
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = if (sorted.isEmpty()) "Tambah tanggal spesial" else "Kelola",
+                        text = "Kelola",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = RoseDeep,
                     )

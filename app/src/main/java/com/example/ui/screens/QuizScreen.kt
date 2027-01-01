@@ -37,20 +37,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.CalendarMonth
+import com.example.ui.icons.rounded.AutoAwesome
+import com.example.ui.icons.rounded.BlurOn
+import com.example.ui.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Cancel
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.LocalFireDepartment
+import com.example.ui.icons.rounded.Cancel
+import com.example.ui.icons.rounded.EmojiEvents
+import com.example.ui.icons.rounded.HelpOutline
+import com.example.ui.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PhotoLibrary
+import com.example.ui.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
+import com.example.ui.icons.rounded.Visibility
+import com.example.ui.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -332,7 +332,7 @@ private fun QuizLobbyContent(
         shape = RoundedCornerShape(22.dp),
         color = Ivory.copy(alpha = 0.92f),
         border = BorderStroke(1.dp, PaperLine),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -434,7 +434,7 @@ private fun QuizLobbyContent(
         shape = RoundedCornerShape(22.dp),
         color = Ivory.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, PaperLine),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -574,7 +574,7 @@ private fun CoupleLeaderboardCard(
         shape = RoundedCornerShape(22.dp),
         color = Ivory.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, PaperLine),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(
@@ -827,7 +827,7 @@ private fun QuizPlayingContent(
             shape = RoundedCornerShape(18.dp),
             color = Ivory,
             border = BorderStroke(1.dp, PaperLine),
-            shadowElevation = 4.dp,
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp),
@@ -844,7 +844,7 @@ private fun QuizPlayingContent(
                         .background(CreamSoft),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val bitmap = rememberThumbnailBitmap(question.memory.thumbDataUrl)
+                    val bitmap = rememberThumbnailBitmap(question.memory.thumbDataUrl, cacheKey = question.memory.id)
                     val supportsHardwareBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     if (bitmap != null) {
                         Image(
@@ -918,7 +918,7 @@ private fun QuizPlayingContent(
                             shape = RoundedCornerShape(50),
                             color = Ivory.copy(alpha = 0.95f),
                             border = BorderStroke(1.dp, RoseBorder),
-                            shadowElevation = 2.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(10.dp)
@@ -1076,7 +1076,7 @@ private fun QuizPlayingContent(
                         shape = RoundedCornerShape(16.dp),
                         color = bgColor,
                         border = BorderStroke(if (isAnswered && (isOptionCorrect || isOptionSelected)) 2.dp else 1.dp, borderColor),
-                        shadowElevation = if (!isAnswered) 2.dp else 0.dp,
+                        shadowElevation = 0.dp,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 54.dp)
@@ -1204,7 +1204,7 @@ private fun QuizResultContent(
         shape = RoundedCornerShape(24.dp),
         color = Ivory.copy(alpha = 0.96f),
         border = BorderStroke(1.5.dp, if (isNewRecord) GoldBorder else PaperLine),
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

@@ -18,7 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import com.example.ui.icons.rounded.AutoAwesome
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +57,10 @@ fun OnThisDayCard(
     if (memories.isEmpty()) return
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
 
+    val cardBrush = remember {
+        Brush.linearGradient(listOf(RoseSoft.copy(alpha = 0.85f), Ivory))
+    }
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -64,11 +68,11 @@ fun OnThisDayCard(
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, RoseBorder),
-        shadowElevation = 2.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
-                .background(Brush.linearGradient(listOf(RoseSoft.copy(alpha = 0.85f), Ivory)))
+                .background(cardBrush)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -98,9 +102,13 @@ fun OnThisDayCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp),
             ) {
-                items(memories, key = { it.id }) { mem ->
+                items(
+                    items = memories,
+                    key = { it.id },
+                    contentType = { "otd_item" },
+                ) { mem ->
                     val yearsAgo = (currentYear - mem.year).coerceAtLeast(1)
-                    val thumb = rememberThumbnailBitmap(mem.thumbDataUrl)
+                    val thumb = rememberThumbnailBitmap(mem.thumbDataUrl, cacheKey = mem.id, maxDisplayDim = 160)
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = Ivory,

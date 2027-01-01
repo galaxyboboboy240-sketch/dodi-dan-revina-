@@ -60,6 +60,7 @@ data class AlbumMember(
 
 @Keep
 @IgnoreExtraProperties
+@androidx.compose.runtime.Immutable
 data class Memory(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -136,6 +137,72 @@ data class QuizScore(
     val totalPlayed: Int = 0,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+enum class BucketCategory(val id: String, val label: String, val emoji: String) {
+    TRAVEL("travel", "Liburan", "✈️"),
+    FOOD("food", "Kuliner", "🍜"),
+    DATE("date", "Kencan", "🌹"),
+    MILESTONE("milestone", "Mimpi", "💍"),
+    HOME("home", "Rumah", "🏠"),
+    FUN("fun", "Seru", "🎉");
+
+    companion object {
+        fun fromId(id: String): BucketCategory =
+            entries.firstOrNull { it.id == id } ?: DATE
+    }
+}
+
+val BUCKET_LIST_EMOJIS: List<String> = listOf(
+    "✈️", "🍜", "🌹", "💍", "🏠", "🎉", "🌅", "🏖️", "☕", "🎬", "📸", "🎡"
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BucketItem(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val note: String = "",
+    val category: String = BucketCategory.DATE.id,
+    val emoji: String = BucketCategory.DATE.emoji,
+    val completed: Boolean = false,
+    val completedDate: String = "",
+    val linkedMemoryId: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class WidgetNote(
+    @DocumentId val id: String = "",
+    val message: String = "",
+    val senderUid: String = "",
+    val senderName: String = "",
+    val photoDataUrl: String = "",
+    val mode: String = "note", // "note" | "memory"
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DailyChallengeEntry(
+    @DocumentId val dateKey: String = "",
+    val promptId: Int = 0,
+    val promptTitle: String = "",
+    val promptEmoji: String = "📸",
+    val ownerPhotoDataUrl: String = "",
+    val ownerCaption: String = "",
+    val ownerSubmittedAt: Long = 0L,
+    val partnerPhotoDataUrl: String = "",
+    val partnerCaption: String = "",
+    val partnerSubmittedAt: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    val hasOwnerPhoto: Boolean get() = ownerPhotoDataUrl.isNotBlank()
+    val hasPartnerPhoto: Boolean get() = partnerPhotoDataUrl.isNotBlank()
+    val isBothCompleted: Boolean get() = hasOwnerPhoto && hasPartnerPhoto
+}
 
 data class MonthOption(val value: Int, val label: String, val shortLabel: String)
 

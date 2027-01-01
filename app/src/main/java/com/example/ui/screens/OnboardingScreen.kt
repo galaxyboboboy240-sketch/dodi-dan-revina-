@@ -20,12 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.Book
-import androidx.compose.material.icons.rounded.ChevronRight
+import com.example.ui.icons.automirrored.rounded.Logout
+import com.example.ui.icons.rounded.Book
+import com.example.ui.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.GroupAdd
-import androidx.compose.material.icons.rounded.RestartAlt
+import com.example.ui.icons.rounded.GroupAdd
+import com.example.ui.icons.rounded.RestartAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
