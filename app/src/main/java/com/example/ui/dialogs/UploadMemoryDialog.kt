@@ -76,6 +76,7 @@ import com.example.data.util.ImageUtils
 import com.example.data.util.OriginalPhotoPayload
 import com.example.data.util.daysInMonth
 import com.example.data.util.formatMemoryDate
+import com.example.ui.components.activeDropdownColors
 import com.example.ui.theme.Cream
 import com.example.ui.theme.CreamSoft
 import com.example.ui.theme.DangerRed
@@ -330,6 +331,7 @@ fun UploadMemoryDialog(
                                 onValueChange = {},
                                 readOnly = true,
                                 enabled = false,
+                                colors = activeDropdownColors(!isUploading),
                                 label = { Text("Tgl") },
                                 trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -361,6 +363,7 @@ fun UploadMemoryDialog(
                                 onValueChange = {},
                                 readOnly = true,
                                 enabled = false,
+                                colors = activeDropdownColors(!isUploading),
                                 label = { Text("Bulan") },
                                 trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                 modifier = Modifier.fillMaxWidth(),
@@ -392,6 +395,7 @@ fun UploadMemoryDialog(
                                 onValueChange = {},
                                 readOnly = true,
                                 enabled = false,
+                                colors = activeDropdownColors(!isUploading),
                                 label = { Text("Tahun") },
                                 trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                 modifier = Modifier.fillMaxWidth(),

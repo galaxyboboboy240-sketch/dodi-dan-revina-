@@ -526,4 +526,134 @@ test("Chunked lossless photoData manifest and chunks enforce member isolation an
   );
 });
 
+test("User bgThemeId and specialDates enforce strict ownership and album membership", async () => {
+  await seedAlbumWithOwnerAndPartner(true);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  // User profile can save optional bgThemeId
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      albumId: ALBUM_ID,
+      bgThemeId: "peach",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bgThemeId: "lavender",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Members can create, read, and delete specialDates
+  const dateRef = aliceDb.collection("albums").doc(ALBUM_ID).collection("specialDates").doc("sd_001");
+  await assertSucceeds(
+    dateRef.set({
+      title: "Ulang Tahun Pasangan",
+      day: 14,
+      month: 2,
+      year: 2002,
+      emoji: "🎂",
+      repeatYearly: true,
+      authorUid: ALICE_UID,
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("specialDates").get()
+  );
+
+  // Outsider denied
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("specialDates").get()
+  );
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("specialDates").doc("sd_evil").set({
+      title: "Hack",
+      day: 1,
+      month: 1,
+      year: 0,
+      emoji: "🎉",
+      repeatYearly: true,
+      authorUid: EVE_UID,
+      createdAt: ts,
+    })
+  );
+
+  // Member can delete
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("specialDates").doc("sd_001").delete()
+  );
+});
+
+test("QuizScores enforce own-UID writes and album-member scoreboard reads", async () => {
+  await seedAlbumWithOwnerAndPartner(true);
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  const ts = new Date(Date.now() - 5000);
+
+  // Alice writes her own quiz score
+  await assertSucceeds(
+    aliceDb.collection("albums").doc(ALBUM_ID).collection("quizScores").doc(ALICE_UID).set({
+      displayName: "Aku",
+      bestScore: 65,
+      bestStreak: 4,
+      totalPlayed: 1,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can read Alice's score and write his own
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("quizScores").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("quizScores").doc(BOB_UID).set({
+      displayName: "Dia",
+      bestScore: 80,
+      bestStreak: 5,
+      totalPlayed: 2,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot overwrite Alice's score doc
+  await assertFails(
+    bobDb.collection("albums").doc(ALBUM_ID).collection("quizScores").doc(ALICE_UID).update({
+      bestScore: 0,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Invalid negative score rejected
+  await assertFails(
+    aliceDb.collection("albums").doc(ALBUM_ID).collection("quizScores").doc(ALICE_UID).update({
+      bestScore: -10,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Outsider Eve cannot read or write
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("quizScores").get()
+  );
+  await assertFails(
+    eveDb.collection("albums").doc(ALBUM_ID).collection("quizScores").doc(EVE_UID).set({
+      displayName: "Eve",
+      bestScore: 99,
+      bestStreak: 5,
+      totalPlayed: 1,
+      updatedAt: ts,
+    })
+  );
+});
+
+
+
 

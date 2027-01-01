@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -106,6 +107,8 @@ import com.example.data.util.OriginalPhotoData
 import com.example.data.util.PhotoShareUtils
 import com.example.data.util.daysInMonth
 import com.example.data.util.formatMemoryDate
+import com.example.ui.components.activeDropdownColors
+import com.example.ui.components.rememberThumbnailBitmap
 import com.example.ui.theme.CaveatFont
 import com.example.ui.theme.Cream
 import com.example.ui.theme.CreamSoft
@@ -143,6 +146,7 @@ fun LightboxDialog(
     onDeleteComment: (memoryId: String, commentId: String) -> Unit,
     onUpdateMemory: (memoryId: String, title: String, caption: String, day: Int, month: Int, year: Int, uploadedBy: String, onDone: (Boolean) -> Unit) -> Unit,
     onDeleteMemory: (memoryId: String, onDone: (Boolean) -> Unit) -> Unit,
+    onStartSlideshow: (startMemoryId: String) -> Unit,
     onFeedback: (String) -> Unit,
 ) {
     if (memories.isEmpty()) {
@@ -462,11 +466,46 @@ fun LightboxDialog(
                                 }
                             }
 
-                            Text(
-                                text = formatMemoryDate(currentMemory.day, currentMemory.month, currentMemory.year),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = InkMuted,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = formatMemoryDate(currentMemory.day, currentMemory.month, currentMemory.year),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = InkMuted,
+                                )
+                                if (memories.size > 1) {
+                                    Surface(
+                                        onClick = { onStartSlideshow(currentMemory.id) },
+                                        shape = RoundedCornerShape(50),
+                                        color = Ivory,
+                                        border = BorderStroke(1.dp, PaperLine),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("lightbox_slideshow_button"),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Slideshow,
+                                                contentDescription = null,
+                                                tint = RoseBrand,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Text(
+                                                text = "Slideshow",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = RoseDeep,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
                             if (currentMemory.caption.isNotBlank()) {
                                 Text(
@@ -601,6 +640,7 @@ fun LightboxDialog(
                                         value = if (editDay in 1..31) editDay.toString() else "-",
                                         onValueChange = {},
                                         enabled = false,
+                                        colors = activeDropdownColors(),
                                         label = { Text("Tgl") },
                                         trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -624,6 +664,7 @@ fun LightboxDialog(
                                         value = monthLabel(editMonth).take(3),
                                         onValueChange = {},
                                         enabled = false,
+                                        colors = activeDropdownColors(),
                                         label = { Text("Bulan") },
                                         trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -643,6 +684,7 @@ fun LightboxDialog(
                                         value = editYear.toString(),
                                         onValueChange = {},
                                         enabled = false,
+                                        colors = activeDropdownColors(),
                                         label = { Text("Tahun") },
                                         trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                         modifier = Modifier.fillMaxWidth(),
@@ -805,9 +847,7 @@ private fun ZoomableMemoryPhoto(
     onLoadOriginalPhoto: suspend (memoryId: String) -> OriginalPhotoData?,
     onZoomStateChanged: (Boolean) -> Unit,
 ) {
-    val thumbBitmap = remember(memory.thumbDataUrl) {
-        ImageUtils.decodeDataUrlToImageBitmap(memory.thumbDataUrl)
-    }
+    val thumbBitmap = rememberThumbnailBitmap(memory.thumbDataUrl)
     var fullBitmap by remember(memory.id) { mutableStateOf<ImageBitmap?>(null) }
     var loading by remember(memory.id) { mutableStateOf(true) }
 

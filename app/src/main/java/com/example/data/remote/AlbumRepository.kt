@@ -6,7 +6,9 @@ import com.example.R
 import com.example.data.model.Album
 import com.example.data.model.Memory
 import com.example.data.model.MemoryComment
+import com.example.data.model.QuizScore
 import com.example.data.model.SavedBook
+import com.example.data.model.SpecialDate
 import com.example.data.model.StreakState
 import com.example.data.model.UserProfile
 import com.example.data.util.ImageUtils
@@ -28,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -73,6 +76,7 @@ class AlbumRepository(private val db: FirebaseFirestore) {
                     .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
                     .take(20)
             }
+            .flowOn(Dispatchers.Default)
             .catch { error ->
                 logIfActiveUser(error, OperationType.LIST, "users/$userId/books", userId)
                 throw error
@@ -102,6 +106,7 @@ class AlbumRepository(private val db: FirebaseFirestore) {
                             .thenByDescending { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
                     )
             }
+            .flowOn(Dispatchers.Default)
             .catch { error ->
                 logIfActiveUser(error, OperationType.LIST, "albums/$albumId/memories", currentUserId)
                 throw error
@@ -120,6 +125,7 @@ class AlbumRepository(private val db: FirebaseFirestore) {
                 snap.toObjects(MemoryComment::class.java, ServerTimestampBehavior.ESTIMATE)
                     .sortedBy { it.createdAt?.toDate()?.time ?: Long.MAX_VALUE }
             }
+            .flowOn(Dispatchers.Default)
             .catch { error ->
                 logIfActiveUser(
                     error,
@@ -139,6 +145,31 @@ class AlbumRepository(private val db: FirebaseFirestore) {
             }
             .catch { error ->
                 logIfActiveUser(error, OperationType.GET, "albums/$albumId/streak/current", currentUserId)
+                throw error
+            }
+
+    fun observeSpecialDates(albumId: String, currentUserId: String): Flow<List<SpecialDate>> =
+        db.collection("albums").document(albumId).collection("specialDates")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(SpecialDate::class.java, ServerTimestampBehavior.ESTIMATE)
+            }
+            .flowOn(Dispatchers.Default)
+            .catch { error ->
+                logIfActiveUser(error, OperationType.LIST, "albums/$albumId/specialDates", currentUserId)
+                throw error
+            }
+
+    fun observeQuizScores(albumId: String, currentUserId: String): Flow<List<QuizScore>> =
+        db.collection("albums").document(albumId).collection("quizScores")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(QuizScore::class.java, ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.bestScore }
+            }
+            .flowOn(Dispatchers.Default)
+            .catch { error ->
+                logIfActiveUser(error, OperationType.LIST, "albums/$albumId/quizScores", currentUserId)
                 throw error
             }
 
@@ -916,6 +947,144 @@ class AlbumRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
             null
+        }
+    }
+
+    // --- Account Theme Sync & Special Dates ---
+
+    suspend fun updateUserBgTheme(bgThemeId: String): Result<Unit> {
+        var logPath = "users"
+        return try {
+            val uid = requireUserId()
+            val cleanTheme = bgThemeId.trim().take(40)
+            if (cleanTheme.isBlank()) return Result.success(Unit)
+            val userRef = db.collection("users").document(uid)
+            logPath = userRef.path
+            val exists = userRef.get().await().exists()
+            if (exists) {
+                userRef.update(
+                    mapOf(
+                        "bgThemeId" to cleanTheme,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                userRef.set(
+                    mapOf(
+                        "uid" to uid,
+                        "albumId" to "",
+                        "bgThemeId" to cleanTheme,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSpecialDate(
+        albumId: String,
+        title: String,
+        day: Int,
+        month: Int,
+        year: Int,
+        emoji: String,
+        repeatYearly: Boolean,
+    ): Result<String> {
+        var logPath = "albums/$albumId/specialDates"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(60)
+            if (cleanTitle.isBlank()) {
+                return Result.failure(IllegalArgumentException("Judul tanggal spesial wajib diisi."))
+            }
+            val cleanEmoji = emoji.trim().ifBlank { "🎉" }.take(16)
+            val safeYear = if (year in 1900..2100) year else 0
+            val ref = db.collection("albums").document(albumId).collection("specialDates").document()
+            logPath = ref.path
+            ref.set(
+                mapOf(
+                    "title" to cleanTitle,
+                    "day" to day.coerceIn(1, 31),
+                    "month" to month.coerceIn(1, 12),
+                    "year" to safeYear,
+                    "emoji" to cleanEmoji,
+                    "repeatYearly" to repeatYearly,
+                    "authorUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, logPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSpecialDate(albumId: String, dateId: String): Result<Unit> {
+        val path = "albums/$albumId/specialDates/$dateId"
+        return try {
+            requireUserId()
+            db.collection("albums").document(albumId)
+                .collection("specialDates").document(dateId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveQuizResult(
+        albumId: String,
+        displayName: String,
+        roundScore: Int,
+        roundBestStreak: Int,
+    ): Result<Boolean> {
+        var logPath = "albums/$albumId/quizScores"
+        return try {
+            val uid = requireUserId()
+            val cleanName = displayName.trim().ifBlank { requireDisplayName() }.take(40)
+            val safeScore = roundScore.coerceIn(0, 100_000)
+            val safeStreak = roundBestStreak.coerceIn(0, 1_000)
+            val docRef = db.collection("albums").document(albumId).collection("quizScores").document(uid)
+            logPath = docRef.path
+            val isNewRecord = db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val prevBest = snap.getLong("bestScore")?.toInt() ?: 0
+                val prevStreak = snap.getLong("bestStreak")?.toInt() ?: 0
+                val prevPlayed = snap.getLong("totalPlayed")?.toInt() ?: 0
+                val beatBest = safeScore > prevBest
+                val payload = mapOf(
+                    "displayName" to cleanName,
+                    "bestScore" to maxOf(prevBest, safeScore),
+                    "bestStreak" to maxOf(prevStreak, safeStreak),
+                    "totalPlayed" to (prevPlayed + 1).coerceAtMost(100_000),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (snap.exists()) {
+                    tx.update(docRef, payload)
+                } else {
+                    tx.set(docRef, payload)
+                }
+                beatBest
+            }.await()
+            Result.success(isNewRecord)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, logPath)
+            Result.failure(e)
         }
     }
 }

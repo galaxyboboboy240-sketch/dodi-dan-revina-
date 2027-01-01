@@ -47,7 +47,7 @@ object ImageUtils {
     private const val DISK_CACHE_MAX_BYTES = 80L * 1024L * 1024L // 80MB bounded app cache
 
     // In-memory LRU cache for lightweight gallery thumbnails
-    private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(48) {}
+    private val thumbBitmapCache = object : LruCache<String, ImageBitmap>(96) {}
 
     // Small in-memory LRU cache for decoded lightbox display bitmaps (max 2 to keep RAM light)
     private val fullBitmapCache = object : LruCache<String, ImageBitmap>(2) {}
@@ -160,6 +160,12 @@ object ImageUtils {
 
     // --- Decoding Helpers ---
 
+    fun getCachedThumbBitmap(dataUrl: String): ImageBitmap? {
+        if (dataUrl.isBlank()) return null
+        val cacheKey = "${dataUrl.length}_${dataUrl.hashCode()}"
+        return thumbBitmapCache.get(cacheKey)
+    }
+
     fun decodeDataUrlToImageBitmap(dataUrl: String): ImageBitmap? {
         if (dataUrl.isBlank()) return null
         val cacheKey = "${dataUrl.length}_${dataUrl.hashCode()}"
@@ -168,7 +174,14 @@ object ImageUtils {
             val base64Part = dataUrl.substringAfter("base64,", "")
             if (base64Part.isBlank()) return null
             val bytes = Base64.decode(base64Part, Base64.DEFAULT)
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val isJpeg = dataUrl.startsWith("data:image/jpeg", ignoreCase = true) ||
+                dataUrl.startsWith("data:image/jpg", ignoreCase = true)
+            val opts = if (isJpeg) {
+                BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+            } else {
+                null
+            }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
             val imgBitmap = bitmap.asImageBitmap()
             thumbBitmapCache.put(cacheKey, imgBitmap)
             imgBitmap
@@ -224,6 +237,27 @@ object ImageUtils {
             imgBitmap
         } catch (e: Exception) {
             Log.w("ImageUtils", "Display decode failed: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Lightweight, EXIF-aware decoder for slideshow playback (capped at 1280px).
+     * Does not evict or pollute the Lightbox zoom cache, keeping RAM usage minimal.
+     */
+    suspend fun decodeBytesForSlideshow(
+        bytes: ByteArray,
+        maxDim: Int = 1280,
+    ): ImageBitmap? = withContext(Dispatchers.Default) {
+        if (bytes.isEmpty()) return@withContext null
+        try {
+            val decoded = decodeSampledFromBytes(bytes, maxDim) ?: return@withContext null
+            val scaled = scaleDownIfNeeded(decoded, maxDim)
+            val imgBitmap = scaled.asImageBitmap()
+            if (scaled !== decoded) decoded.recycle()
+            imgBitmap
+        } catch (e: Exception) {
+            Log.w("ImageUtils", "Slideshow decode failed: ${e.message}")
             null
         }
     }

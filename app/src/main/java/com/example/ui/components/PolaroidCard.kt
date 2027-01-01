@@ -32,8 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +41,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.Memory
-import com.example.data.util.ImageUtils
 import com.example.data.util.formatMemoryDate
 import com.example.ui.theme.CaveatFont
 import com.example.ui.theme.CreamSoft
@@ -76,14 +75,12 @@ fun PolaroidCard(
         }
     }
     val tapeColor = remember(index) { WASHI_COLORS[index % WASHI_COLORS.size] }
-    val thumbBitmap = remember(memory.thumbDataUrl) {
-        ImageUtils.decodeDataUrlToImageBitmap(memory.thumbDataUrl)
-    }
+    val thumbBitmap = rememberThumbnailBitmap(memory.thumbDataUrl)
 
     Box(
         modifier = modifier
             .padding(top = 8.dp)
-            .rotate(tilt),
+            .graphicsLayer { rotationZ = tilt },
         contentAlignment = Alignment.TopCenter,
     ) {
         Surface(
@@ -105,7 +102,7 @@ fun PolaroidCard(
                     bottom = 12.dp,
                 )
             ) {
-                // Square polaroid photo frame (object-contain)
+                // Square polaroid photo frame (full printed-polaroid crop)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -118,7 +115,7 @@ fun PolaroidCard(
                         Image(
                             bitmap = thumbBitmap,
                             contentDescription = memory.title,
-                            contentScale = ContentScale.Fit,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {

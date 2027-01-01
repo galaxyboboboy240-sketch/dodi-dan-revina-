@@ -1,20 +1,15 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -22,8 +17,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.ui.theme.BgThemePreset
 import com.example.ui.theme.RoseBrand
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
@@ -48,11 +47,15 @@ private val SPARKLE_SPECS = listOf(
     SparkleSpec(0.38f, 0.12f, 0.78f),
 )
 
+private const val PARTICLE_CYCLE_MS = 12_000f
+private const val PARTICLE_FRAME_MS = 60L // ~16 FPS smooth slow drift, far cooler than 60-120Hz
+
 @Composable
 fun AmbientBackground(
     preset: BgThemePreset,
     modifier: Modifier = Modifier,
     showParticles: Boolean = true,
+    animateParticles: Boolean = true,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -89,9 +92,9 @@ fun AmbientBackground(
                 }
         )
 
-        // Layer 2: Lightweight particle overlay reusing pre-allocated Paths
+        // Layer 2: Same floating hearts & twinkling sparkles, throttled & lifecycle-paused with zero recomposition
         if (showParticles) {
-            AmbientParticlesOverlay()
+            AmbientParticlesOverlay(animate = animateParticles)
         }
 
         content()
@@ -99,17 +102,22 @@ fun AmbientBackground(
 }
 
 @Composable
-private fun AmbientParticlesOverlay() {
-    val transition = rememberInfiniteTransition(label = "ambient_particles")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "phase",
-    )
+private fun AmbientParticlesOverlay(animate: Boolean) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val phaseState = remember { mutableFloatStateOf(0.18f) }
+
+    LaunchedEffect(animate, lifecycleOwner) {
+        if (!animate) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val step = PARTICLE_FRAME_MS / PARTICLE_CYCLE_MS
+            while (true) {
+                delay(PARTICLE_FRAME_MS)
+                val next = phaseState.floatValue + step
+                phaseState.floatValue = if (next >= 1f) next - 1f else next
+            }
+        }
+    }
+
     val reusableHeartPath = remember {
         Path().apply {
             moveTo(1f, 1.76f)
@@ -134,39 +142,44 @@ private fun AmbientParticlesOverlay() {
         }
     }
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val currentPhase = phase
-        HEART_SPECS.forEachIndexed { i, spec ->
-            val drift = (currentPhase + i * 0.2f) % 1f
-            val sway = sin((drift * 2f * PI).toFloat()) * 14f
-            val yPos = size.height * spec.y + (0.5f - drift) * 46f
-            val alpha = (sin((drift * PI).toFloat()) * 0.22f).coerceIn(0f, 0.22f)
-            if (alpha > 0.01f) {
-                drawCachedUnitPath(
-                    path = reusableHeartPath,
-                    center = Offset(size.width * spec.x + sway, yPos),
-                    scale = spec.sizeDp * density * 0.55f,
-                    offsetX = -1f,
-                    offsetY = -1f,
-                    color = RoseBrand.copy(alpha = alpha),
-                )
-            }
-        }
+    Spacer(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                // Read state strictly inside draw phase -> zero recompositions
+                val currentPhase = phaseState.floatValue
+                HEART_SPECS.forEachIndexed { i, spec ->
+                    val drift = (currentPhase + i * 0.2f) % 1f
+                    val sway = sin((drift * 2f * PI).toFloat()) * 14f
+                    val yPos = size.height * spec.y + (0.5f - drift) * 46f
+                    val alpha = (sin((drift * PI).toFloat()) * 0.22f).coerceIn(0f, 0.22f)
+                    if (alpha > 0.01f) {
+                        drawCachedUnitPath(
+                            path = reusableHeartPath,
+                            center = Offset(size.width * spec.x + sway, yPos),
+                            scale = spec.sizeDp * density * 0.55f,
+                            offsetX = -1f,
+                            offsetY = -1f,
+                            color = RoseBrand.copy(alpha = alpha),
+                        )
+                    }
+                }
 
-        SPARKLE_SPECS.forEach { spec ->
-            val twinkle = sin(((currentPhase + spec.phaseOffset) * 2f * PI).toFloat()) * 0.5f + 0.5f
-            val alpha = 0.14f + twinkle * 0.36f
-            val radius = (3.5f + twinkle * 2.5f) * density * 0.6f
-            drawCachedUnitPath(
-                path = reusableSparklePath,
-                center = Offset(size.width * spec.x, size.height * spec.y),
-                scale = radius,
-                offsetX = 0f,
-                offsetY = 0f,
-                color = Color.White.copy(alpha = alpha),
-            )
-        }
-    }
+                SPARKLE_SPECS.forEach { spec ->
+                    val twinkle = sin(((currentPhase + spec.phaseOffset) * 2f * PI).toFloat()) * 0.5f + 0.5f
+                    val alpha = 0.14f + twinkle * 0.36f
+                    val radius = (3.5f + twinkle * 2.5f) * density * 0.6f
+                    drawCachedUnitPath(
+                        path = reusableSparklePath,
+                        center = Offset(size.width * spec.x, size.height * spec.y),
+                        scale = radius,
+                        offsetX = 0f,
+                        offsetY = 0f,
+                        color = Color.White.copy(alpha = alpha),
+                    )
+                }
+            }
+    )
 }
 
 private fun DrawScope.drawCachedUnitPath(

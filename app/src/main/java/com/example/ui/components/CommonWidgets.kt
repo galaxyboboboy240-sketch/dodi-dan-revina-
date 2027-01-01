@@ -25,12 +25,15 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,19 +42,27 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.data.util.ImageUtils
 import com.example.data.util.formatLiveClock
 import com.example.ui.theme.AmberSoft
 import com.example.ui.theme.AmberWarm
 import com.example.ui.theme.CaveatFont
+import com.example.ui.theme.Ink
 import com.example.ui.theme.InkMuted
 import com.example.ui.theme.Ivory
 import com.example.ui.theme.PaperLine
 import com.example.ui.theme.RoseBrand
 import com.example.ui.theme.WashiRose
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun WashiTape(
@@ -71,12 +82,22 @@ fun WashiTape(
 }
 
 @Composable
-fun LiveClockChip(modifier: Modifier = Modifier) {
+fun LiveClockChip(
+    modifier: Modifier = Modifier,
+    isActive: Boolean = true,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            delay(1000L)
+    LaunchedEffect(isActive, lifecycleOwner) {
+        if (!isActive) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                nowMillis = now
+                // Align to next whole second to eliminate drift and extra ticks
+                val delayMs = (1000L - (now % 1000L)).coerceIn(50L, 1000L)
+                delay(delayMs)
+            }
         }
     }
 
@@ -187,4 +208,41 @@ fun LoadingMemories(
             )
         }
     }
+}
+
+/**
+ * Keeps read-only clickable dropdown fields visually active (crisp text, label, border,
+ * and chevron icon) even when `enabled = false` is used to intercept taps for DropdownMenu.
+ */
+@Composable
+fun activeDropdownColors(visuallyEnabled: Boolean = true): TextFieldColors {
+    return if (visuallyEnabled) {
+        OutlinedTextFieldDefaults.colors(
+            disabledTextColor = Ink,
+            disabledBorderColor = InkMuted.copy(alpha = 0.55f),
+            disabledLabelColor = InkMuted,
+            disabledTrailingIconColor = InkMuted,
+            disabledPlaceholderColor = InkMuted,
+            disabledContainerColor = Ivory,
+        )
+    } else {
+        OutlinedTextFieldDefaults.colors()
+    }
+}
+
+/**
+ * Returns a cached thumbnail ImageBitmap synchronously if already decoded,
+ * otherwise decodes off the Main thread on Dispatchers.Default to keep scrolling cool and smooth.
+ */
+@Composable
+fun rememberThumbnailBitmap(dataUrl: String): ImageBitmap? {
+    val cached = remember(dataUrl) { ImageUtils.getCachedThumbBitmap(dataUrl) }
+    val state = produceState<ImageBitmap?>(initialValue = cached, key1 = dataUrl) {
+        if (value == null && dataUrl.isNotBlank()) {
+            value = withContext(Dispatchers.Default) {
+                ImageUtils.decodeDataUrlToImageBitmap(dataUrl)
+            }
+        }
+    }
+    return cached ?: state.value
 }

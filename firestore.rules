@@ -57,8 +57,20 @@ service cloud.firestore {
     function isValidUserProfile(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.albumId is string && data.albumId.size() <= 128 &&
+             (!('bgThemeId' in data) || (data.bgThemeId is string && data.bgThemeId.size() >= 1 && data.bgThemeId.size() <= 40)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSpecialDate(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+             data.day is int && data.day >= 1 && data.day <= 31 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.year is int && (data.year == 0 || (data.year >= 1900 && data.year <= 2100)) &&
+             data.emoji is string && data.emoji.size() >= 1 && data.emoji.size() <= 16 &&
+             data.repeatYearly is bool &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidSavedBook(data) {
@@ -165,6 +177,14 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidQuizScore(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40 &&
+             data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000 &&
+             data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000 &&
+             data.totalPlayed is int && data.totalPlayed >= 0 && data.totalPlayed <= 100000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     // --- Collection Rules ---
 
     // User profile (tracks last opened albumId)
@@ -174,12 +194,12 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().uid == request.auth.uid &&
                        incoming().keys().hasAll(['uid', 'albumId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'albumId', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['uid', 'albumId', 'bgThemeId', 'createdAt', 'updatedAt']);
       allow update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId &&
                        isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['albumId', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['albumId', 'bgThemeId', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
 
       // Saved books list per user
@@ -366,6 +386,36 @@ service cloud.firestore {
                          ]) &&
                          isAlbumMember(albumId);
         allow delete: if isSignedIn() && isValidId(albumId) && isAlbumOwner(albumId);
+      }
+
+      // Couple special dates & countdowns
+      match /specialDates/{dateId} {
+        allow get: if isSignedIn() && isValidId(albumId) && isValidId(dateId) && isAlbumMember(albumId);
+        allow list: if isSignedIn() && isValidId(albumId) && isAlbumMember(albumId);
+        allow create: if isSignedIn() && isValidId(albumId) && isValidId(dateId) &&
+                         isValidSpecialDate(incoming()) &&
+                         incoming().authorUid == request.auth.uid &&
+                         incoming().keys().hasAll(['title', 'day', 'month', 'year', 'emoji', 'repeatYearly', 'authorUid', 'createdAt']) &&
+                         incoming().keys().hasOnly(['title', 'day', 'month', 'year', 'emoji', 'repeatYearly', 'authorUid', 'createdAt']) &&
+                         isAlbumMember(albumId);
+        allow delete: if isSignedIn() && isValidId(albumId) && isValidId(dateId) && isAlbumMember(albumId);
+      }
+
+      // Tebak Kenangan couple quiz high scores (one doc per member UID)
+      match /quizScores/{scoreUid} {
+        allow get: if isSignedIn() && isValidId(albumId) && isValidId(scoreUid) && isAlbumMember(albumId);
+        allow list: if isSignedIn() && isValidId(albumId) && isAlbumMember(albumId);
+        allow create: if isSignedIn() && isValidId(albumId) && isValidId(scoreUid) &&
+                         scoreUid == request.auth.uid &&
+                         isValidQuizScore(incoming()) &&
+                         incoming().keys().hasAll(['displayName', 'bestScore', 'bestStreak', 'totalPlayed', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['displayName', 'bestScore', 'bestStreak', 'totalPlayed', 'updatedAt']) &&
+                         isAlbumMember(albumId);
+        allow update: if isSignedIn() && isValidId(albumId) && isValidId(scoreUid) &&
+                         scoreUid == request.auth.uid &&
+                         isValidQuizScore(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bestScore', 'bestStreak', 'totalPlayed', 'updatedAt']) &&
+                         isAlbumMember(albumId);
       }
     }
   }

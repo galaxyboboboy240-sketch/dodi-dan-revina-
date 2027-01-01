@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.Album
 import com.example.data.model.Memory
 import com.example.data.model.MemoryComment
+import com.example.data.model.QuizScore
 import com.example.data.model.SavedBook
+import com.example.data.model.SpecialDate
 import com.example.data.model.StreakState
 import com.example.data.model.UserProfile
 import com.example.data.remote.AlbumRepository
@@ -40,6 +42,7 @@ data class FilterState(
     val selectedYear: Int? = null, // null = Semua
     val selectedMonth: Int? = null, // null = Semua
     val onlyFavorites: Boolean = false,
+    val searchQuery: String = "",
     val visibleCount: Int = 24,
 )
 
@@ -101,6 +104,22 @@ class MemoriesViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
+    // Special dates countdown stream for active album
+    val specialDatesState: StateFlow<UiState<List<SpecialDate>>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeSpecialDates(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Tebak Kenangan couple quiz high scores stream
+    val quizScoresState: StateFlow<UiState<List<QuizScore>>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeQuizScores(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
     // --- UI Filter Actions ---
 
     fun setYearFilter(year: Int?) {
@@ -113,6 +132,10 @@ class MemoriesViewModel(
 
     fun toggleOnlyFavorites() {
         _filterState.update { it.copy(onlyFavorites = !it.onlyFavorites, visibleCount = 24) }
+    }
+
+    fun setSearchQuery(query: String) {
+        _filterState.update { it.copy(searchQuery = query.take(80), visibleCount = 24) }
     }
 
     fun resetFilters() {
@@ -240,13 +263,86 @@ class MemoriesViewModel(
         }
     }
 
-    fun filterMemories(memories: List<Memory>, filter: FilterState): List<Memory> =
-        memories.filter { mem ->
+    fun filterMemories(memories: List<Memory>, filter: FilterState): List<Memory> {
+        val q = filter.searchQuery.trim()
+        return memories.filter { mem ->
             val matchYear = filter.selectedYear == null || mem.year == filter.selectedYear
             val matchMonth = filter.selectedMonth == null || mem.month == filter.selectedMonth
             val matchFav = !filter.onlyFavorites || mem.favorite
-            matchYear && matchMonth && matchFav
+            val matchSearch = q.isEmpty() ||
+                mem.title.contains(q, ignoreCase = true) ||
+                mem.caption.contains(q, ignoreCase = true) ||
+                mem.uploadedBy.contains(q, ignoreCase = true)
+            matchYear && matchMonth && matchFav && matchSearch
         }
+    }
+
+    fun computeOnThisDayMemories(memories: List<Memory>): List<Memory> {
+        val now = Calendar.getInstance()
+        val todayDay = now.get(Calendar.DAY_OF_MONTH)
+        val todayMonth = now.get(Calendar.MONTH) + 1
+        val currentYear = now.get(Calendar.YEAR)
+        return memories
+            .filter { it.day == todayDay && it.month == todayMonth && it.year < currentYear }
+            .sortedByDescending { it.year }
+    }
+
+    fun saveUserBgTheme(bgThemeId: String) {
+        viewModelScope.launch {
+            repository.updateUserBgTheme(bgThemeId)
+        }
+    }
+
+    fun addSpecialDate(
+        albumId: String,
+        title: String,
+        day: Int,
+        month: Int,
+        year: Int,
+        emoji: String,
+        repeatYearly: Boolean,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.addSpecialDate(albumId, title, day, month, year, emoji, repeatYearly)
+            result.onSuccess {
+                _toastMessage.value = "Tanggal spesial disimpan!"
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun deleteSpecialDate(albumId: String, dateId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteSpecialDate(albumId, dateId)
+            result.onSuccess {
+                _toastMessage.value = "Tanggal spesial dihapus."
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun saveQuizResult(
+        albumId: String,
+        displayName: String,
+        roundScore: Int,
+        roundBestStreak: Int,
+        onComplete: (isNewRecord: Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.saveQuizResult(albumId, displayName, roundScore, roundBestStreak)
+            result.onSuccess { isNewRecord ->
+                onComplete(isNewRecord)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
 
     suspend fun uploadMemoryDirect(
         context: android.content.Context,

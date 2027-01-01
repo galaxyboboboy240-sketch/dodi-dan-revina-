@@ -59,8 +59,13 @@ fun formatCommentTime(millis: Long?): String {
     return String.format(Locale.US, "%d %s • %02d:%02d", day, month, hh, mm)
 }
 
+private val cachedCalendar = ThreadLocal.withInitial { Calendar.getInstance() }
+
+private fun borrowCalendar(millis: Long): Calendar =
+    cachedCalendar.get()!!.apply { timeInMillis = millis }
+
 fun formatLiveClock(millis: Long): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    val cal = borrowCalendar(millis)
     val dayName = INDONESIAN_DAYS.getOrElse(cal.get(Calendar.DAY_OF_WEEK) - 1) { "" }
     val day = cal.get(Calendar.DAY_OF_MONTH)
     val month = monthLabel(cal.get(Calendar.MONTH) + 1)
@@ -147,25 +152,20 @@ fun dateKeyOf(cal: Calendar): String = String.format(
 )
 
 fun todayKey(nowMillis: Long = System.currentTimeMillis()): String =
-    dateKeyOf(Calendar.getInstance().apply { timeInMillis = nowMillis })
+    dateKeyOf(borrowCalendar(nowMillis))
 
 fun yesterdayKey(nowMillis: Long = System.currentTimeMillis()): String =
-    dateKeyOf(Calendar.getInstance().apply {
-        timeInMillis = nowMillis
-        add(Calendar.DAY_OF_YEAR, -1)
-    })
+    dateKeyOf(borrowCalendar(nowMillis).apply { add(Calendar.DAY_OF_YEAR, -1) })
 
 fun countdownToMidnight(nowMillis: Long = System.currentTimeMillis()): String {
-    val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
-    val midnight = Calendar.getInstance().apply {
-        timeInMillis = nowMillis
+    val midnight = borrowCalendar(nowMillis).apply {
         add(Calendar.DAY_OF_YEAR, 1)
         set(Calendar.HOUR_OF_DAY, 0)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
     }
-    val remainSec = ((midnight.timeInMillis - cal.timeInMillis) / 1000L).coerceAtLeast(0L)
+    val remainSec = ((midnight.timeInMillis - nowMillis) / 1000L).coerceAtLeast(0L)
     val h = remainSec / 3600L
     val m = (remainSec % 3600L) / 60L
     val s = remainSec % 60L
@@ -301,3 +301,69 @@ fun generateInviteCode(length: Int = 6): String = buildString {
 
 fun sanitizeInviteCode(raw: String): String =
     raw.uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "").take(12)
+
+data class SpecialDateCountdown(
+    val daysUntil: Int,
+    val isToday: Boolean,
+    val isPastOneTime: Boolean,
+    val badgeText: String,
+    val formattedDate: String,
+)
+
+fun computeSpecialDateCountdown(
+    day: Int,
+    month: Int,
+    year: Int,
+    repeatYearly: Boolean,
+    nowMillis: Long = System.currentTimeMillis(),
+): SpecialDateCountdown {
+    val todayCal = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+
+    fun targetCalForYear(targetYear: Int): Calendar {
+        val safeMonth = month.coerceIn(1, 12)
+        val maxDay = daysInMonth(targetYear, safeMonth)
+        return Calendar.getInstance().apply {
+            set(targetYear, safeMonth - 1, day.coerceIn(1, maxDay), 0, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+    }
+
+    val safeYear = if (year in 1900..2100) year else todayCal.get(Calendar.YEAR)
+    var target = if (repeatYearly) targetCalForYear(todayCal.get(Calendar.YEAR)) else targetCalForYear(safeYear)
+    var isPastOneTime = false
+
+    if (repeatYearly && target.timeInMillis < todayCal.timeInMillis) {
+        target = targetCalForYear(todayCal.get(Calendar.YEAR) + 1)
+    } else if (!repeatYearly && target.timeInMillis < todayCal.timeInMillis) {
+        isPastOneTime = true
+    }
+
+    val diffDays = ((target.timeInMillis - todayCal.timeInMillis) / 86_400_000L).toInt()
+    val isToday = diffDays == 0
+    val badgeText = when {
+        isToday -> "Hari ini!"
+        isPastOneTime -> "${-diffDays} hari lalu"
+        diffDays == 1 -> "Besok!"
+        else -> "$diffDays hari lagi"
+    }
+
+    val dateLabel = if (year in 1900..2100) {
+        "$day ${monthLabel(month).take(3)} $year"
+    } else {
+        "$day ${monthLabel(month).take(3)}"
+    }
+
+    return SpecialDateCountdown(
+        daysUntil = diffDays,
+        isToday = isToday,
+        isPastOneTime = isPastOneTime,
+        badgeText = badgeText,
+        formattedDate = dateLabel,
+    )
+}

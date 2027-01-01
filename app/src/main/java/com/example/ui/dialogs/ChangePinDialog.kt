@@ -44,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.data.local.LocalPrefsState
 import com.example.data.local.PinPreferences
 import com.example.data.model.RECOVERY_QUESTIONS
+import com.example.ui.components.activeDropdownColors
 import com.example.ui.theme.Cream
 import com.example.ui.theme.DangerRed
 import com.example.ui.theme.Ink
@@ -199,6 +200,7 @@ fun ChangePinDialog(
                                 value = selectedQuestion,
                                 onValueChange = {},
                                 enabled = false,
+                                colors = activeDropdownColors(),
                                 label = { Text("Pertanyaan keamanan") },
                                 trailingIcon = { Icon(Icons.Rounded.ArrowDropDown, null) },
                                 modifier = Modifier.fillMaxWidth(),

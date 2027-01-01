@@ -1,13 +1,13 @@
 package com.example.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -122,28 +123,38 @@ fun ThemePickerDialog(
                                         .fillMaxWidth()
                                         .height(62.dp)
                                 ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        drawRect(
-                                            brush = Brush.linearGradient(
-                                                colors = preset.linearColors,
-                                                start = Offset.Zero,
-                                                end = Offset(size.width, size.height),
-                                            )
-                                        )
-                                        val m = max(size.width, size.height)
-                                        preset.glows.forEach { glow ->
-                                            val c = Offset(size.width * glow.centerX, size.height * glow.centerY)
-                                            drawCircle(
-                                                brush = Brush.radialGradient(
-                                                    listOf(glow.color, Color.Transparent),
-                                                    center = c,
-                                                    radius = m * glow.radiusFraction,
-                                                ),
-                                                center = c,
-                                                radius = m * glow.radiusFraction,
-                                            )
-                                        }
-                                    }
+                                    Spacer(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .fillMaxSize()
+                                            .drawWithCache {
+                                                val linear = Brush.linearGradient(
+                                                    colors = preset.linearColors,
+                                                    start = Offset.Zero,
+                                                    end = Offset(size.width, size.height),
+                                                )
+                                                val m = max(size.width, size.height)
+                                                val radials = preset.glows.map { glow ->
+                                                    val c = Offset(size.width * glow.centerX, size.height * glow.centerY)
+                                                    val r = m * glow.radiusFraction
+                                                    Triple(
+                                                        Brush.radialGradient(
+                                                            listOf(glow.color, Color.Transparent),
+                                                            center = c,
+                                                            radius = r,
+                                                        ),
+                                                        c,
+                                                        r,
+                                                    )
+                                                }
+                                                onDrawBehind {
+                                                    drawRect(brush = linear)
+                                                    radials.forEach { (brush, c, r) ->
+                                                        drawCircle(brush = brush, center = c, radius = r)
+                                                    }
+                                                }
+                                            }
+                                    )
                                     if (selected) {
                                         Surface(
                                             shape = CircleShape,

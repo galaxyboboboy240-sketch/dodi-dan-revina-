@@ -13,6 +13,10 @@
           "type": "string",
           "description": "ID album kenangan yang terakhir dibuka (string kosong jika belum ada)."
         },
+        "bgThemeId": {
+          "type": "string",
+          "description": "ID tema latar galeri pilihan pengguna (opsional, disinkronkan ke akun)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -360,6 +364,35 @@
         "recentDates",
         "updatedAt"
       ]
+    },
+    "SpecialDate": {
+      "title": "SpecialDate",
+      "description": "Tanggal spesial pasangan untuk hitung mundur (ultah, anniversary, kencan pertama).",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Judul tanggal spesial (1-60 karakter)." },
+        "day": { "type": "integer", "description": "Hari tanggal spesial (1-31)." },
+        "month": { "type": "integer", "description": "Bulan tanggal spesial (1-12)." },
+        "year": { "type": "integer", "description": "Tahun (0 jika tidak dicantumkan, atau 1900-2100)." },
+        "emoji": { "type": "string", "description": "Emoji ikon tanggal spesial." },
+        "repeatYearly": { "type": "boolean", "description": "Ulangi hitung mundur setiap tahun." },
+        "authorUid": { "type": "string", "description": "UID pembuat entri." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Waktu dibuat." }
+      },
+      "required": ["title", "day", "month", "year", "emoji", "repeatYearly", "authorUid", "createdAt"]
+    },
+    "QuizScore": {
+      "title": "QuizScore",
+      "description": "Rekor skor tertinggi kuis Tebak Kenangan milik setiap anggota album.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "Panggilan pemain." },
+        "bestScore": { "type": "integer", "description": "Skor tertinggi dalam satu ronde." },
+        "bestStreak": { "type": "integer", "description": "Jawaban benar beruntun tertinggi." },
+        "totalPlayed": { "type": "integer", "description": "Jumlah ronde kuis yang telah diselesaikan." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Waktu pembaruan skor." }
+      },
+      "required": ["displayName", "bestScore", "bestStreak", "totalPlayed", "updatedAt"]
     }
   },
   "firestore": {
@@ -402,6 +435,14 @@
     "/albums/{albumId}/streak/current": {
       "schema": { "$ref": "#/entities/StreakState" },
       "description": "Status api streak harian pasangan."
+    },
+    "/albums/{albumId}/specialDates/{dateId}": {
+      "schema": { "$ref": "#/entities/SpecialDate" },
+      "description": "Daftar tanggal spesial & countdown pasangan."
+    },
+    "/albums/{albumId}/quizScores/{scoreUid}": {
+      "schema": { "$ref": "#/entities/QuizScore" },
+      "description": "Rekor skor tertinggi kuis Tebak Kenangan per anggota album."
     }
   }
 }

@@ -14,10 +14,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -46,6 +51,8 @@ fun TimelineFilterCard(
     selectedMonth: Int?,
     onlyFavorites: Boolean,
     favoriteCount: Int,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
     onYearChange: (Int?) -> Unit,
     onMonthChange: (Int?) -> Unit,
     onToggleFavorites: () -> Unit,
@@ -61,9 +68,58 @@ fun TimelineFilterCard(
         shadowElevation = 1.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
+            // Real-time search bar
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = {
+                    Text(
+                        text = "Cari judul, cerita, atau pengunggah...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted,
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = RoseDeep,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.testTag("gallery_search_clear_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Hapus pencarian",
+                                tint = InkMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else null,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = Ink),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CreamSoft.copy(alpha = 0.6f),
+                    unfocusedContainerColor = CreamSoft.copy(alpha = 0.45f),
+                    focusedBorderColor = RoseBrand,
+                    unfocusedBorderColor = PaperLine,
+                    cursorColor = RoseBrand,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gallery_search_input"),
+            )
+
             // Year row + Favorites toggle
             Row(
                 modifier = Modifier
@@ -107,9 +163,9 @@ fun TimelineFilterCard(
                         .testTag("filter_favorites_toggle"),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
@@ -184,9 +240,9 @@ private fun FilterChipPill(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
             color = if (selected) selectedFg else InkMuted,
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
         )
     }
 }

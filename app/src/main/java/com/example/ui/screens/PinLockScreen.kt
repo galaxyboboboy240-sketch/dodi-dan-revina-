@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -40,14 +41,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,8 +61,10 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.LocalPrefsState
 import com.example.data.local.PinPreferences
 import com.example.data.model.RECOVERY_QUESTIONS
+import com.example.data.util.BiometricHelper
 import com.example.ui.components.AmbientBackground
 import com.example.ui.components.WashiTape
+import com.example.ui.components.activeDropdownColors
 import com.example.ui.theme.BgThemePreset
 import com.example.ui.theme.CaveatFont
 import com.example.ui.theme.DangerRed
@@ -91,6 +97,7 @@ fun PinLockScreen(
     bgTheme: BgThemePreset,
     onUnlocked: () -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val initialMode = if (prefsState.isPinConfigured) PinMode.UNLOCK else PinMode.SETUP_CREATE
     var mode by remember(prefsState.isPinConfigured) { mutableStateOf(initialMode) }
@@ -98,6 +105,23 @@ fun PinLockScreen(
     var pin by remember { mutableStateOf("") }
     var firstPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf("") }
+
+    val biometricAvailable = remember(context) { BiometricHelper.isAvailable(context) }
+    val canUseBiometric = mode == PinMode.UNLOCK && prefsState.biometricEnabled && biometricAvailable
+    var didAutoPrompt by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canUseBiometric) {
+        if (canUseBiometric && !didAutoPrompt) {
+            didAutoPrompt = true
+            withFrameNanos { }
+            delay(300L)
+            BiometricHelper.promptUnlock(
+                context = context,
+                onSuccess = onUnlocked,
+                onError = { msg -> errorText = msg },
+            )
+        }
+    }
 
     // Recovery setup state
     var selectedPreset by remember { mutableStateOf(RECOVERY_QUESTIONS.first()) }
@@ -335,8 +359,40 @@ fun PinLockScreen(
                                     }
                                 }
 
-                                if (mode == PinMode.UNLOCK && prefsState.hasRecoveryQuestion) {
+                                if (canUseBiometric) {
                                     Spacer(modifier = Modifier.height(14.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            errorText = ""
+                                            BiometricHelper.promptUnlock(
+                                                context = context,
+                                                onSuccess = onUnlocked,
+                                                onError = { msg -> errorText = msg },
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(50),
+                                        border = BorderStroke(1.dp, RoseBorder),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("pin_biometric_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Fingerprint,
+                                            contentDescription = null,
+                                            tint = RoseBrand,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text(
+                                            text = "Buka dengan Sidik Jari",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = RoseDeep,
+                                        )
+                                    }
+                                }
+
+                                if (mode == PinMode.UNLOCK && prefsState.hasRecoveryQuestion) {
+                                    Spacer(modifier = Modifier.height(if (canUseBiometric) 4.dp else 14.dp))
                                     TextButton(
                                         onClick = {
                                             errorText = ""
@@ -361,6 +417,7 @@ fun PinLockScreen(
                                         value = if (selectedPreset == CUSTOM_QUESTION_KEY) "Tulis pertanyaan sendiri..." else selectedPreset,
                                         onValueChange = {},
                                         readOnly = true,
+                                        colors = activeDropdownColors(),
                                         label = { Text("Pilih pertanyaan") },
                                         trailingIcon = {
                                             Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)

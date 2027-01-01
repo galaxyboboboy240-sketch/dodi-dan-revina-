@@ -13,6 +13,7 @@ data class UserProfile(
     @DocumentId val id: String = "",
     val uid: String = "",
     val albumId: String = "",
+    val bgThemeId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -106,6 +107,33 @@ data class StreakState(
     val ownerLastDate: String = "",
     val partnerLastDate: String = "",
     val recentDates: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SpecialDate(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val day: Int = 1,
+    val month: Int = 1,
+    val year: Int = 0,
+    val emoji: String = "🎉",
+    val repeatYearly: Boolean = true,
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+)
+
+val SPECIAL_DATE_EMOJIS: List<String> = listOf("🎂", "💍", "❤️", "✈️", "🎉", "🌹", "🎓", "🏠")
+
+@Keep
+@IgnoreExtraProperties
+data class QuizScore(
+    @DocumentId val uid: String = "",
+    val displayName: String = "",
+    val bestScore: Int = 0,
+    val bestStreak: Int = 0,
+    val totalPlayed: Int = 0,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
 
