@@ -1,0 +1,392 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.model.Album
+import com.example.data.model.Memory
+import com.example.data.model.MemoryComment
+import com.example.data.model.SavedBook
+import com.example.data.model.StreakState
+import com.example.data.model.UserProfile
+import com.example.data.remote.AlbumRepository
+import com.example.data.remote.friendlyFirestoreErrorMessage
+import com.example.data.util.OriginalPhotoData
+import com.example.data.util.OriginalPhotoPayload
+import com.example.data.util.parseIsoDate
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Calendar
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+data class FilterState(
+    val selectedYear: Int? = null, // null = Semua
+    val selectedMonth: Int? = null, // null = Semua
+    val onlyFavorites: Boolean = false,
+    val visibleCount: Int = 24,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MemoriesViewModel(
+    private val repository: AlbumRepository,
+    val currentUserId: String,
+) : ViewModel() {
+
+    private val _showOnboardingOverride = MutableStateFlow(false)
+    val showOnboardingOverride: StateFlow<Boolean> = _showOnboardingOverride.asStateFlow()
+
+    private val _filterState = MutableStateFlow(FilterState())
+    val filterState: StateFlow<FilterState> = _filterState.asStateFlow()
+
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _toastMessage = MutableStateFlow<String?>(null)
+    val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+    // Profile stream (determines active albumId)
+    val profileState: StateFlow<UiState<UserProfile?>> = repository
+        .observeUserProfile(currentUserId)
+        .asUiState()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Saved books stream
+    val savedBooksState: StateFlow<UiState<List<SavedBook>>> = repository
+        .observeSavedBooks(currentUserId)
+        .asUiState()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    private val activeAlbumIdFlow: Flow<String?> = profileState.map { state ->
+        (state as? UiState.Success)?.data?.albumId?.takeIf { it.isNotBlank() }
+    }
+
+    // Active Album stream
+    val albumState: StateFlow<UiState<Album?>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(null))
+            else repository.observeAlbum(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Memories stream for active album
+    val memoriesState: StateFlow<UiState<List<Memory>>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(emptyList()))
+            else repository.observeMemories(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // Streak stream for active album
+    val streakState: StateFlow<UiState<StreakState?>> = activeAlbumIdFlow
+        .flatMapLatest { albumId ->
+            if (albumId == null) flowOf(UiState.Success(null))
+            else repository.observeStreak(albumId, currentUserId).asUiState()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    // --- UI Filter Actions ---
+
+    fun setYearFilter(year: Int?) {
+        _filterState.update { it.copy(selectedYear = year, visibleCount = 24) }
+    }
+
+    fun setMonthFilter(month: Int?) {
+        _filterState.update { it.copy(selectedMonth = month, visibleCount = 24) }
+    }
+
+    fun toggleOnlyFavorites() {
+        _filterState.update { it.copy(onlyFavorites = !it.onlyFavorites, visibleCount = 24) }
+    }
+
+    fun resetFilters() {
+        _filterState.value = FilterState()
+    }
+
+    fun loadMoreMemories() {
+        _filterState.update { it.copy(visibleCount = it.visibleCount + 24) }
+    }
+
+    fun openOnboardingSwitcher(show: Boolean) {
+        _showOnboardingOverride.value = show
+    }
+
+    fun clearToast() {
+        _toastMessage.value = null
+    }
+
+    fun showToast(message: String) {
+        _toastMessage.value = message
+    }
+
+    fun computeAvailableYears(album: Album?, memories: List<Memory>): List<Int> {
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val startYear = album?.anniversaryDate?.let { parseIsoDate(it).first } ?: currentYear
+        val years = mutableSetOf<Int>()
+        val safeStart = minOf(startYear, currentYear).coerceAtLeast(1990)
+        for (y in safeStart..currentYear) {
+            years.add(y)
+        }
+        memories.forEach { years.add(it.year) }
+        return years.sortedDescending()
+    }
+
+    // --- Mutations ---
+
+    fun createAlbum(
+        title: String,
+        anniversaryDate: String,
+        ownerNickname: String,
+        partnerNickname: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.createAlbum(title, anniversaryDate, ownerNickname, partnerNickname)
+            _busy.value = false
+            result.onSuccess {
+                _showOnboardingOverride.value = false
+                resetFilters()
+                _toastMessage.value = "Album kenangan berhasil dibuat!"
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun joinAlbumByCode(code: String, onComplete: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.joinAlbumByCode(code)
+            _busy.value = false
+            result.onSuccess {
+                _showOnboardingOverride.value = false
+                resetFilters()
+                _toastMessage.value = "Berhasil terhubung ke album pasangan!"
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun selectAlbum(albumId: String) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.selectAlbum(albumId)
+            _busy.value = false
+            result.onSuccess {
+                _showOnboardingOverride.value = false
+                resetFilters()
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun updateAlbumSettings(
+        album: Album,
+        title: String,
+        anniversaryDate: String,
+        ownerNickname: String,
+        partnerNickname: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.updateAlbumSettings(
+                album, title, anniversaryDate, ownerNickname, partnerNickname
+            )
+            _busy.value = false
+            result.onSuccess {
+                _toastMessage.value = "Pengaturan album diperbarui."
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun regenerateInviteCode(album: Album) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.regenerateInviteCode(album)
+            _busy.value = false
+            result.onSuccess { newCode ->
+                _toastMessage.value = "Kode undangan baru: $newCode"
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun filterMemories(memories: List<Memory>, filter: FilterState): List<Memory> =
+        memories.filter { mem ->
+            val matchYear = filter.selectedYear == null || mem.year == filter.selectedYear
+            val matchMonth = filter.selectedMonth == null || mem.month == filter.selectedMonth
+            val matchFav = !filter.onlyFavorites || mem.favorite
+            matchYear && matchMonth && matchFav
+        }
+
+    suspend fun uploadMemoryDirect(
+        context: android.content.Context,
+        album: Album,
+        title: String,
+        caption: String,
+        day: Int,
+        month: Int,
+        year: Int,
+        uploadedBy: String,
+        payload: OriginalPhotoPayload,
+        onProgress: (String) -> Unit = {},
+    ): Result<String> =
+        repository.uploadMemoryWithOriginal(
+            context, album, title, caption, day, month, year, uploadedBy, payload, onProgress
+        )
+
+    fun toggleFavorite(albumId: String, memory: Memory) {
+        viewModelScope.launch {
+            val result = repository.toggleFavorite(albumId, memory.id, !memory.favorite)
+            result.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun toggleReaction(albumId: String, memory: Memory, emoji: String) {
+        val currentMine = memory.reactions[currentUserId]
+        val nextEmoji = if (currentMine == emoji) null else emoji
+        viewModelScope.launch {
+            val result = repository.setReaction(albumId, memory.id, nextEmoji)
+            result.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun observeComments(albumId: String, memoryId: String): Flow<List<MemoryComment>> =
+        repository.observeComments(albumId, memoryId, currentUserId)
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                emit(emptyList())
+            }
+
+    fun addComment(
+        albumId: String,
+        memoryId: String,
+        authorName: String,
+        text: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val result = repository.addComment(albumId, memoryId, authorName, text)
+            result.onSuccess {
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun deleteComment(albumId: String, memoryId: String, commentId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteComment(albumId, memoryId, commentId)
+            result.onSuccess {
+                _toastMessage.value = "Komentar dihapus."
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+            }
+        }
+    }
+
+    fun updateMemory(
+        albumId: String,
+        memoryId: String,
+        title: String,
+        caption: String,
+        day: Int,
+        month: Int,
+        year: Int,
+        uploadedBy: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.updateMemory(albumId, memoryId, title, caption, day, month, year, uploadedBy)
+            _busy.value = false
+            result.onSuccess {
+                _toastMessage.value = "Kenangan diperbarui."
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    fun deleteMemory(
+        context: android.content.Context,
+        albumId: String,
+        memoryId: String,
+        onComplete: (Boolean) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _busy.value = true
+            val result = repository.deleteMemory(context, albumId, memoryId)
+            _busy.value = false
+            result.onSuccess {
+                _toastMessage.value = "Kenangan dihapus."
+                onComplete(true)
+            }.onFailure { err ->
+                _toastMessage.value = friendlyFirestoreErrorMessage(err)
+                onComplete(false)
+            }
+        }
+    }
+
+    suspend fun getOriginalPhoto(
+        context: android.content.Context,
+        albumId: String,
+        memoryId: String,
+    ): OriginalPhotoData? = repository.getOriginalPhoto(context, albumId, memoryId)
+
+    // Two-tier Flow error handling preserving coroutine cancellation
+    private fun <T> Flow<T>.asUiState(): Flow<UiState<T>> =
+        this.map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                val root = firestoreError ?: error
+                emit(UiState.Error(friendlyFirestoreErrorMessage(root)))
+            }
+
+    private companion object {
+        const val STOP_TIMEOUT_MS = 5000L
+    }
+}
